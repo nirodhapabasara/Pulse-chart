@@ -514,7 +514,7 @@
 <div id="sheet"><div class="sh"><b id="shT"></b><button id="shX">✕</button></div><div id="shB"></div></div>
 
 <div id="tfPop" class="pop"><div id="tfs"></div></div>
-<div id="menuPop" class="pop"><button id="theme">Light mode</button><button id="cfgBtn">Chart settings</button><button id="clearBtn2">Clear drawings</button><button id="kbBtn">Keyboard shortcuts</button><button id="logoutBtn">Log out</button></div>
+<div id="menuPop" class="pop"><button id="theme">Light mode</button><button id="cfgBtn">Chart settings</button><button id="clearBtn2">Clear drawings</button><button id="kbBtn">Keyboard shortcuts</button><button id="bkExport">Backup my data</button><button id="bkImport">Restore backup</button><input id="bkFile" type="file" accept=".json,application/json" style="display:none"><button id="logoutBtn">Log out</button></div>
 <div id="kb"><div class="kbc"><b style="font-size:16px">Keyboard &amp; mouse shortcuts</b><table>
 <tr><td><kbd>/</kbd></td><td>Search / add coin</td></tr>
 <tr><td><kbd>1</kbd> – <kbd>9</kbd></td><td>Timeframe (1m … 1d)</td></tr>
@@ -607,13 +607,13 @@ const lum = h => { const m = /^#?([0-9a-f]{6})$/i.exec(h || ""); if (!m) return 
 const conv = c => (cfg.type === "line" || cfg.type === "area") ? { time:c.time, value:c.close } : c;
 const volD = c => ({ time:c.time, value:c.v || 0, color:(c.close >= c.open ? cfg.up : cfg.down) + "55" });
 function pcPoint(c, prevClose) {
-  if (!cfg.pcClose || prevClose == null || !(cfg.type === "candle" || cfg.type === "hollow" || cfg.type === "bars")) return c;
+  if (!cfg.pcClose || prevClose == null || !(cfg.type === "candle" || cfg.type === "hollow" || cfg.type === "bars" || cfg.type === "cash")) return c;
   const up = c.close >= prevClose, col = up ? cfg.up : cfg.down;
-  return cfg.type === "bars" ? Object.assign({}, c, { color:col }) : Object.assign({}, c, { color:col, wickColor:col }, cfg.borderOn ? { borderColor:up ? (cfg.bup || cfg.up) : (cfg.bdn || cfg.down) } : {});
+  return (cfg.type === "bars" || cfg.type === "cash") ? Object.assign({}, c, { color:col }) : Object.assign({}, c, { color:col, wickColor:col }, cfg.borderOn ? { borderColor:up ? (cfg.bup || cfg.up) : (cfg.bdn || cfg.down) } : {});
 }
 function pcArray(arr) {
   const base = arr.map(conv);
-  if (!cfg.pcClose || !(cfg.type === "candle" || cfg.type === "hollow" || cfg.type === "bars")) return base;
+  if (!cfg.pcClose || !(cfg.type === "candle" || cfg.type === "hollow" || cfg.type === "bars" || cfg.type === "cash")) return base;
   return base.map((c, i) => i ? pcPoint(c, arr[i - 1].close) : c);
 }
 const setS = arr => { series.setData(pcArray(arr)); if (volS) volS.setData(arr.map(volD)); indSet(); };
@@ -624,7 +624,7 @@ function mkSeries() {
   const t = cfg.type, u = cfg.up, d = cfg.down, cm = { priceLineVisible:cfg.pline, priceLineStyle:1, priceLineWidth:1, priceFormat:pFmt() };
   if (t === "line") return chart.addLineSeries(Object.assign({ color:u, lineWidth:2 }, cm));
   if (t === "area") return chart.addAreaSeries(Object.assign({ lineColor:u, topColor:u + "66", bottomColor:u + "05", lineWidth:2 }, cm));
-  if (t === "bars") return chart.addBarSeries(Object.assign({ upColor:u, downColor:d }, cm));
+  if (t === "bars" || t === "cash") return chart.addBarSeries(Object.assign({ upColor:u, downColor:d }, cm));
   const tr = "rgba(0,0,0,0)", bu = cfg.bup || u, bd = cfg.bdn || d, wu = cfg.wup || u, wd = cfg.wdn || d;
   if (t === "hollow") return chart.addCandlestickSeries(Object.assign({ upColor:tr, downColor:d, borderUpColor:bu, borderDownColor:bd, wickUpColor:cfg.wickOn ? wu : tr, wickDownColor:cfg.wickOn ? wd : tr }, cm));
   return chart.addCandlestickSeries(Object.assign({ upColor:cfg.bodyOn ? u : tr, downColor:cfg.bodyOn ? d : tr, wickUpColor:cfg.wickOn ? wu : tr, wickDownColor:cfg.wickOn ? wd : tr, borderVisible:cfg.borderOn, borderUpColor:bu, borderDownColor:bd }, cm));
@@ -713,6 +713,8 @@ function setPct() {
 let wsFail = 0, wsRetry = null, hiddenAt = 0, errT = 0;
 const killWs = () => { if (klineWs) { klineWs.onclose = null; try { klineWs.close(); } catch (_) {} } };
 async function load() {
+  try { drSave(false); } catch (e) {}
+  if (cfg.type === "cash" && isF(symbol)) symbol = raw(symbol); /* cash data = spot market only, no futures */
   dirty = true; if (rp) endReplay();
   if (sel && !mine().includes(sel)) select(null);
   $("err").textContent = "";
@@ -732,6 +734,7 @@ async function load() {
       Object.keys(IS).forEach(k => IS[k][0].priceScale().applyOptions({ autoScale:true }));
       const n = data.length; chart.timeScale().setVisibleLogicalRange({ from:n - 120, to:n + 8 });
     }
+    try { drHydrate(); } catch (e) {}
     setPrice(data[data.length - 1].close); setPct(); renderAlertLines(symbol); renderAlertList(); updateScaleLines();
     klineWs = new WebSocket(`${wsb(symbol)}/ws/${raw(symbol).toLowerCase()}@kline_${apiItv(tf)}`);
     { const ws = klineWs; ws.onopen = () => { wsFail = 0; };
@@ -889,6 +892,48 @@ let tool = "pan", draft = null, sel = null, drag = null, dirty = true, sig = "",
 let keepOn = false, hideAll = false, lockAll = false, magnetOn = false, glyph = "", gview = null;
 const dkey = () => symbol;
 const mine = () => (drawings[dkey()] = drawings[dkey()] || []);
+/* ---------- v94: drawings persist across reload / logout / re-login (stored by TIME, so they stay on the right candle) ---------- */
+const DR_KEY = "pcDrawings_v1";
+let drStore = {}, drFor = null, drLast = "", drFirst = true;
+const drPend = Object.keys(drawings).length > 0;
+try { drStore = JSON.parse(localStorage.getItem(DR_KEY)) || {}; } catch (e) { drStore = {}; }
+function lToTime(l) {
+  const n = all.length; if (!n) return null;
+  const st = n > 1 ? all[n - 1].time - all[n - 2].time : 60, i = Math.floor(l);
+  if (i < 0) return all[0].time + l * st;
+  if (i >= n - 1) return all[n - 1].time + (l - (n - 1)) * st;
+  return all[i].time + (l - i) * (all[i + 1].time - all[i].time);
+}
+function drMap(d, f) {
+  const o = JSON.parse(JSON.stringify(d));
+  ["a", "b"].forEach(k => { if (o[k] && typeof o[k] === "object") f(o[k]); });
+  if (Array.isArray(o.pts)) o.pts.forEach(q => { if (q && typeof q === "object") f(q); });
+  return o;
+}
+function drSave(force) {
+  try {
+    if (!drFor || !all.length || (typeof rp !== "undefined" && rp)) return;
+    const arr = drawings[drFor] || [];
+    const ser = arr.map(d => drMap(d, q => { if (q.l != null) { q.t = lToTime(q.l); delete q.l; } }));
+    const sig2 = JSON.stringify(ser);
+    if (!force && sig2 === drLast) return;
+    drLast = sig2;
+    if (ser.length) drStore[drFor] = ser; else delete drStore[drFor];
+    localStorage.setItem(DR_KEY, JSON.stringify(drStore));
+  } catch (e) {}
+}
+function drHydrate() {
+  /* called after each successful load(): first save the symbol we are leaving, then restore this symbol's drawings */
+  if (drFor !== symbol) {
+    if (drFirst && drPend) { /* a "Open layout" just put drawings in memory: keep them */ }
+    else drawings[symbol] = (drStore[symbol] || []).map(d => drMap(d, q => { if (q.t != null) { q.l = idxAtTime(q.t); delete q.t; } }));
+    drFor = symbol; drFirst = false; drLast = ""; dirty = true;
+    drSave(true);
+  }
+}
+setInterval(() => drSave(false), 1000);
+window.addEventListener("pagehide", () => drSave(true));
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") drSave(true); });
 function reprojectDrawings(oldAll) {
   if (!oldAll || !oldAll.length || !all.length) return;
   const n0 = oldAll.length, st0 = n0 > 1 ? oldAll[n0 - 1].time - oldAll[n0 - 2].time : 60;
@@ -2482,6 +2527,7 @@ function updateScaleLines() {
   }
 }
 function applyCfg() {
+  if (cfg.type === "cash" && isF(symbol)) { symbol = raw(symbol); try { flash("Cash data = spot price (futures switched to spot)"); } catch (e) {} load(); }
   const vr = chart.timeScale().getVisibleLogicalRange();
   build(); if (all.length) setS(all);
   if (vr) chart.timeScale().setVisibleLogicalRange(vr);
@@ -2590,7 +2636,7 @@ function renderCfgSymbol() {
   $("cTitle").textContent = "Symbol"; $("cBack").style.display = "";
   const B = $("cB"); B.innerHTML = ""; const H = cH(B);
   H.cap("Chart type");
-  H.row("Type", H.opts([["Candles","candle"],["Hollow","hollow"],["Bars","bars"],["Line","line"],["Area","area"]], cfg.type, v => cfg.type = v));
+  H.row("Type", H.opts([["Candles","candle"],["Hollow","hollow"],["Bars","bars"],["Line","line"],["Area","area"],["Cash data","cash"]], cfg.type, v => cfg.type = v));
   H.cap("Candles");
   H.ck("Color bars based on previous close", "pcClose");
   const swU = ["#26a69a","#4caf50","#089981","#2962ff","#ffffff"], swD = ["#ef5350","#f23645","#ffffff","#000000","#ff9800"];
@@ -2684,6 +2730,32 @@ function renderCfg() {
   f.append(m, c, o); B.appendChild(f);
 }
 $("cBack").onclick = () => { cfgView = null; renderCfg(); };
+/* v95: backup / restore of everything you saved (templates, layouts, drawings, indicators, watchlist, settings) */
+const BK_KEYS = ["watch","wl2","cfg","defs","tpls","lastSty","favs","ind2","cfgTpls","cfgDef","layoutSave","tpos","nowl","vhide","palerts","pcDrawings_v1"];
+$("bkExport").onclick = () => {
+  closePops();
+  try {
+    drSave(true);
+    const o = { app: "pulsechart", v: 1, saved: new Date().toISOString(), data: {} };
+    BK_KEYS.forEach(k => { const v = localStorage.getItem(k); if (v != null) o.data[k] = v; });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(o)], { type: "application/json" }));
+    a.download = "pulsechart-backup-" + new Date().toISOString().slice(0, 10) + ".json";
+    document.body.appendChild(a); a.click(); a.remove();
+    flash("Backup saved \u2713 (keep the file safe)");
+  } catch (e) { flash("Backup failed: " + e.message); }
+};
+$("bkImport").onclick = () => { closePops(); $("bkFile").value = ""; $("bkFile").click(); };
+$("bkFile").onchange = async e => {
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  try {
+    const o = JSON.parse(await f.text());
+    if (!o || o.app !== "pulsechart" || !o.data) throw new Error("not a PulseChart backup");
+    if (!confirm("Restore this backup? It replaces your current saved templates, layouts and drawings.")) return;
+    Object.keys(o.data).forEach(k => { if (BK_KEYS.includes(k)) localStorage.setItem(k, o.data[k]); });
+    location.reload();
+  } catch (err) { alert("Restore failed: " + err.message); }
+};
 $("logoutBtn").onclick = async () => {
   closePops();
   if (!window.pcSignOut) { flash("Sign-in isn't set up on this site."); return; }
@@ -2836,7 +2908,7 @@ function renderHub() {
   }
   if (hubView === "ctype") {
     H.appendChild(el("h3", "", "Chart type"));
-    grid("two", ...[["▮▯", "Candles", "candle"], ["▯", "Hollow candles", "hollow"], ["⊢", "Bars", "bars"], ["📈", "Line", "line"], ["◢", "Area", "area"]].map(([i, l, v]) =>
+    grid("two", ...[["▮▯", "Candles", "candle"], ["▯", "Hollow candles", "hollow"], ["⊢", "Bars", "bars"], ["📈", "Line", "line"], ["◢", "Area", "area"], ["💵", "Cash data (spot, NEoWave)", "cash"]].map(([i, l, v]) =>
       tile(i, l, () => { cfg.type = v; saveCfg(); applyCfg(); renderHub(); }, { on: cfg.type === v })));
     return;
   }
@@ -3035,6 +3107,7 @@ function renderHub() {
     <button id="gCa" class="gbtn ghost small">Apply coupon</button>
   </div>
   <div id="gMsg"></div>
+  <button id="gRetry" class="gbtn ghost small" style="display:none" type="button">Try again</button>
   <button id="gOut" class="gbtn ghost small" style="display:none">Log out</button>
  </div>
 </div></div>
@@ -3046,8 +3119,16 @@ const PAY = { url:"https://sbzmhnjbvyyshlrkdxuc.supabase.co", anon:"eyJhbGciOiJI
   const g = document.getElementById("gate"), q = s => g.querySelector(s), msg = t => { q("#gMsg").textContent = t || ""; };
   g.style.display = "flex";
   if (!window.supabase) { msg("Could not load sign-in. Check your internet and reload."); return; }
-  const sb = supabase.createClient(PAY.url, PAY.anon);
-  window.pcSignOut = async () => { await sb.auth.signOut(); window.PAID = false; location.reload(); };
+  /* v94: storage that never silently loses the session (localStorage -> sessionStorage -> memory) */
+  const memS = {};
+  const authStore = {
+    getItem: k => { try { const v = localStorage.getItem(k); if (v != null) return v; } catch (_) {} try { const v = sessionStorage.getItem(k); if (v != null) return v; } catch (_) {} return k in memS ? memS[k] : null; },
+    setItem: (k, v) => { memS[k] = v; try { localStorage.setItem(k, v); } catch (_) { try { sessionStorage.setItem(k, v); } catch (__) {} } },
+    removeItem: k => { delete memS[k]; try { localStorage.removeItem(k); } catch (_) {} try { sessionStorage.removeItem(k); } catch (_) {} }
+  };
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (_) {} /* asks the browser not to evict our data */
+  const sb = supabase.createClient(PAY.url, PAY.anon, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storage: authStore, storageKey: "pulsechart-auth" } });
+  window.pcSignOut = async () => { try { await sb.auth.signOut({ scope: "local" }); } catch (_) {} window.PAID = false; location.reload(); };
   window.pcClient = sb;
   window.pcUserId = async () => { const { data:{ session } } = await sb.auth.getSession(); return session ? session.user.id : null; };
   const em = async e => { try { return (await e.context.json()).error || e.message; } catch (_) { return e.message; } };
@@ -3065,11 +3146,18 @@ const PAY = { url:"https://sbzmhnjbvyyshlrkdxuc.supabase.co", anon:"eyJhbGciOiJI
     if (!session) { window.PAID = false; return false; }
     if (visible) msg("Checking…");
     const { data, error } = await sb.functions.invoke("pay", { body:{ action:"status" } });
-    if (error) { if (visible) msg("Could not check payment: " + await em(error)); window.PAID = window.PAID === true; return window.PAID; }
+    q("#gRetry").style.display = "none";
+    if (error) {
+      const st = error.context && error.context.status;
+      if (st === 401) { try { await sb.auth.signOut({ scope: "local" }); } catch (_) {} window.PAID = false; if (visible) { q("#gAuth").style.display = ""; q("#gOut").style.display = "none"; setMode("in"); msg("Your login expired. Please log in again."); } return false; }
+      if (visible) { msg("Could not check payment: " + await em(error)); q("#gRetry").style.display = ""; }
+      window.PAID = window.PAID === true; return window.PAID;
+    }
+    if (!data) { if (visible) { msg("Empty reply from payment server."); q("#gRetry").style.display = ""; } return window.PAID === true; }
     if (data.paid) { window.PAID = true; if (visible) { g.style.display = "none"; msg(); runPending(); } return true; }
     window.PAID = false;
     if (visible) {
-      msg(); q("#gPay").style.display = ""; q("#gAmt").textContent = data.amount; q("#gW").textContent = data.wallet;
+      msg(); q("#gPay").style.display = ""; q("#gAmt").textContent = data.amount != null ? data.amount : "1"; q("#gW").textContent = data.wallet || "(wallet address missing on server)"; if (!data.wallet) { msg("Payment wallet is not configured on the server."); }
       const expired = data.until && new Date(data.until).getTime() <= Date.now();
       q("#gWhy").innerHTML = expired ? 'Your month is up — renew PulseChart for <b style="color:#eef2f7">$1</b> / month' : 'Unlock PulseChart for <b style="color:#eef2f7">$1</b> / month';
     }
@@ -3085,10 +3173,24 @@ const PAY = { url:"https://sbzmhnjbvyyshlrkdxuc.supabase.co", anon:"eyJhbGciOiJI
     if (mode === "up") { msg("Signing up…"); const { data, error } = await sb.auth.signUp(creds()); if (error) return msg(error.message); if (data.session) refresh(true); else ok("Check your email to confirm, then log in."); }
     else { msg("Logging in…"); const { error } = await sb.auth.signInWithPassword(creds()); if (error) return msg(error.message); refresh(true); }
   };
-  q("#gOut").onclick = async () => { await sb.auth.signOut(); window.PAID = false; refresh(true); };
+  q("#gOut").onclick = async () => { try { await sb.auth.signOut({ scope: "local" }); } catch (_) {} window.PAID = false; refresh(true); };
   q("#gCp").onclick = () => { try { navigator.clipboard.writeText(q("#gW").textContent); ok("Address copied"); } catch (_) {} };
-  q("#gVf").onclick = async () => { msg("Verifying…"); const { data, error } = await sb.functions.invoke("pay", { body:{ action:"verify", txid:q("#gTx").value } }); if (error) return msg(await em(error)); if (data.paid) { ok("Unlocked until " + fmtUntil(data.until)); window.PAID = true; setTimeout(() => { g.style.display = "none"; runPending(); }, 900); } };
-  q("#gCa").onclick = async () => { msg("Checking code…"); const { data, error } = await sb.functions.invoke("pay", { body:{ action:"coupon", code:q("#gCc").value } }); if (error) return msg(await em(error)); if (data.paid) { ok("Unlocked until " + fmtUntil(data.until)); window.PAID = true; setTimeout(() => { g.style.display = "none"; runPending(); }, 900); } };
+  async function payCall(btn, body, busyTxt) {
+    if (btn._busy) return; btn._busy = true; btn.disabled = true; msg(busyTxt);
+    try {
+      const { data, error } = await sb.functions.invoke("pay", { body });
+      if (error) { const st = error.context && error.context.status; if (st === 401) { msg("Your login expired. Please log in again."); try { await sb.auth.signOut({ scope: "local" }); } catch (_) {} q("#gPay").style.display = "none"; q("#gAuth").style.display = ""; q("#gOut").style.display = "none"; setMode("in"); return; } return msg(await em(error)); }
+      if (data && data.paid) { ok("Unlocked until " + fmtUntil(data.until)); window.PAID = true; setTimeout(() => { g.style.display = "none"; runPending(); }, 900); }
+      else msg((data && (data.error || data.message)) || "Not confirmed yet. If you just paid, wait 1-2 minutes for confirmations and try again.");
+    } catch (e) { msg("Network error: " + (e && e.message || e)); }
+    finally { btn._busy = false; btn.disabled = false; }
+  }
+  q("#gVf").onclick = () => { const tx = q("#gTx").value.trim(); if (!tx) return msg("Paste your transaction ID first."); payCall(q("#gVf"), { action: "verify", txid: tx }, "Verifying…"); };
+  q("#gCa").onclick = () => { const c = q("#gCc").value.trim(); if (!c) return msg("Enter a coupon code first."); payCall(q("#gCa"), { action: "coupon", code: c }, "Checking code…"); };
+  q("#gRetry").onclick = () => refresh(true);
+  /* keep PAID correct when the login changes in another tab, and re-check when the tab comes back */
+  sb.auth.onAuthStateChange(ev => { if (ev === "SIGNED_OUT") window.PAID = false; });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && g.style.display === "none") refresh(false); });
   const close = document.createElement("button"); close.textContent = "✕"; close.className = "gbtn ghost small"; close.style.cssText = "position:absolute;top:10px;right:10px;padding:6px 10px";
   close.onclick = () => { g.style.display = "none"; pending = null; };
   g.querySelector(".gcard").appendChild(close);
