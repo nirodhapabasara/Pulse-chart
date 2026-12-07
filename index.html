@@ -726,7 +726,9 @@ async function load() {
     const rows = await r.json();
     let data = rows.map(toCandle);
     if (AGGN[tf]) { rawM = data; data = aggK(rawM, AGGN[tf]); }
+    const _oldAll = all;
     all = data; exhausted = false; loadingMore = false;
+    try { if (drFor === symbol && _oldAll && _oldAll.length) drReproject(_oldAll); } catch (e) {} /* v96 */
     setPrec(data); setS(data);
     if (loadedKey !== symbol + "|" + tf) {
       loadedKey = symbol + "|" + tf;
@@ -854,7 +856,7 @@ try { navigator.storage && navigator.storage.persist && navigator.storage.persis
 
 TFS.forEach(t => {
   const b = document.createElement("button"); b.textContent = t;
-  b.onclick = () => { const oldAll = all.slice(); tf = t; mark(); $("tfPop").classList.remove("open"); load().then(() => reprojectDrawings(oldAll)); };
+  b.onclick = () => { const oldAll = all.slice(); tf = t; mark(); $("tfPop").classList.remove("open"); load(); };
   $("tfs").appendChild(b);
 });
 function mark() { [...$("tfs").children].forEach(b => b.classList.toggle("on", b.textContent === tf)); }
@@ -910,16 +912,112 @@ function drMap(d, f) {
   if (Array.isArray(o.pts)) o.pts.forEach(q => { if (q && typeof q === "object") f(q); });
   return o;
 }
+/* ---------- v96: drawings follow your LOGIN (Supabase table "drawings"), local copy stays as cache ---------- */
+const DR_META = "pcDrMeta_v1", DR_OWNER = "pcDrOwner_v1";
+let drMeta = {}; try { drMeta = JSON.parse(localStorage.getItem(DR_META)) || {}; } catch (e) { drMeta = {}; }
+const drMetaSave = () => { try { localStorage.setItem(DR_META, JSON.stringify(drMeta)); } catch (e) {} };
+let drUid = null, drQ = {}, drQT = null, drWarnAt = 0, drPulledAt = 0, drBusy = false;
+function drWarn(m) { if (Date.now() - drWarnAt < 60000) return; drWarnAt = Date.now(); try { console.warn(m); flash(m); } catch (_) {} }
+function drQueue(sym) { if (!drUid) return; drQ[sym] = 1; clearTimeout(drQT); drQT = setTimeout(drFlush, 2500); }
+async function drFlush() {
+  const c = window.pcClient; if (!c || !drUid) return;
+  const syms = Object.keys(drQ); if (!syms.length) return;
+  const rows = syms.map(s => ({ user_id: drUid, symbol: s, data: drStore[s] || [], updated_at: new Date(drMeta[s] || Date.now()).toISOString() }));
+  drQ = {};
+  try {
+    const { error } = await c.from("drawings").upsert(rows, { onConflict: "user_id,symbol" });
+    if (error) throw error;
+  } catch (e) {
+    syms.forEach(s => { drQ[s] = 1; });
+    clearTimeout(drQT); drQT = setTimeout(drFlush, 20000);
+    drWarn("Drawings cloud save failed: " + ((e && e.message) || e));
+  }
+}
+function drTimeIn(arr, l) {
+  const n = arr.length, st = n > 1 ? arr[n - 1].time - arr[n - 2].time : 60, i = Math.floor(l);
+  if (i < 0) return arr[0].time + l * st;
+  if (i >= n - 1) return arr[n - 1].time + (l - (n - 1)) * st;
+  return arr[i].time + (l - i) * (arr[i + 1].time - arr[i].time);
+}
+/* v96: called synchronously inside load() right after "all" is replaced (timeframe change, reconnect, tab return...), so drawings always stay on the same TIME */
+function drReproject(oldAll) {
+  if (!oldAll || !oldAll.length || !all.length) return;
+  const fix = q => { if (q && typeof q.l === "number" && isFinite(q.l)) q.l = idxAtTime(drTimeIn(oldAll, q.l)); };
+  (drawings[drFor] || []).forEach(d => { fix(d.a); fix(d.b); if (Array.isArray(d.pts)) d.pts.forEach(fix); });
+  dirty = true;
+}
+function drRehydrate() {
+  if (!drFor || !all.length) return;
+  drawings[drFor] = (drStore[drFor] || []).map(d => drMap(d, q => { if (q.t != null) { q.l = idxAtTime(q.t); delete q.t; } }));
+  drLast = ""; dirty = true;
+  try { select(null); } catch (e) {}
+}
+async function drPull() {
+  const c = window.pcClient; if (!c || !window.pcUserId || drBusy) return;
+  drBusy = true;
+  try {
+    let uid = null; try { uid = await window.pcUserId(); } catch (e) {}
+    if (!uid) { drUid = null; return; }
+    try { drSave(false); } catch (e) {}
+    let own = null; try { own = localStorage.getItem(DR_OWNER); } catch (e) {}
+    let wiped = false;
+    if (own && own !== uid) { /* another account used this device before: never mix drawings between accounts */
+      drStore = {}; drMeta = {}; drLast = ""; wiped = true;
+      Object.keys(drawings).forEach(k => { delete drawings[k]; });
+      try { localStorage.removeItem(DR_KEY); } catch (e) {} drMetaSave(); dirty = true;
+    }
+    try { localStorage.setItem(DR_OWNER, uid); } catch (e) {}
+    drUid = uid;
+    const { data, error } = await c.from("drawings").select("symbol,data,updated_at").eq("user_id", uid);
+    if (error) throw error;
+    const seen = {}; let applyCur = wiped;
+    (data || []).forEach(r => {
+      seen[r.symbol] = 1;
+      const ct = Date.parse(r.updated_at) || 0, lt = drMeta[r.symbol] || 0;
+      if (ct > lt) {
+        const arr = Array.isArray(r.data) ? r.data : [];
+        if (arr.length) drStore[r.symbol] = arr; else delete drStore[r.symbol];
+        drMeta[r.symbol] = ct;
+        if (r.symbol === drFor) applyCur = true;
+      } else if (lt > ct) drQueue(r.symbol);
+    });
+    Object.keys(drStore).forEach(sy => { if (!seen[sy] && drStore[sy] && drStore[sy].length) { if (!drMeta[sy]) drMeta[sy] = Date.now(); drQueue(sy); } });
+    try { localStorage.setItem(DR_KEY, JSON.stringify(drStore)); } catch (e) {}
+    drMetaSave();
+    if (applyCur) drRehydrate();
+    drPulledAt = Date.now();
+  } catch (e) { drWarn("Drawings cloud load failed: " + ((e && e.message) || e)); }
+  finally { drBusy = false; }
+}
+(function drCloudInit() {
+  let tries = 0;
+  const t = setInterval(() => {
+    if (window.pcClient) {
+      clearInterval(t);
+      try { window.pcClient.auth.onAuthStateChange((ev, session) => {
+        if (ev === "SIGNED_OUT") { drUid = null; return; }
+        if (session && session.user && session.user.id !== drUid) setTimeout(drPull, 0);
+      }); } catch (e) {}
+      drPull();
+    } else if (++tries > 120) clearInterval(t);
+  }, 1000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { clearTimeout(drQT); drFlush(); }
+    else if (drUid && Date.now() - drPulledAt > 30000) drPull();
+  });
+})();
 function drSave(force) {
   try {
     if (!drFor || !all.length || (typeof rp !== "undefined" && rp)) return;
     const arr = drawings[drFor] || [];
-    const ser = arr.map(d => drMap(d, q => { if (q.l != null) { q.t = lToTime(q.l); delete q.l; } }));
+    const ser = arr.map(d => drMap(d, q => { if (q.l != null) { q.t = Math.round(lToTime(q.l)); delete q.l; } }));
     const sig2 = JSON.stringify(ser);
     if (!force && sig2 === drLast) return;
+    const prevSer = JSON.stringify(drStore[drFor] || []);
     drLast = sig2;
     if (ser.length) drStore[drFor] = ser; else delete drStore[drFor];
     localStorage.setItem(DR_KEY, JSON.stringify(drStore));
+    if (prevSer !== sig2) { drMeta[drFor] = Date.now(); drMetaSave(); drQueue(drFor); } /* v96: real change -> cloud */
   } catch (e) {}
 }
 function drHydrate() {
@@ -2753,6 +2851,7 @@ $("bkFile").onchange = async e => {
     if (!o || o.app !== "pulsechart" || !o.data) throw new Error("not a PulseChart backup");
     if (!confirm("Restore this backup? It replaces your current saved templates, layouts and drawings.")) return;
     Object.keys(o.data).forEach(k => { if (BK_KEYS.includes(k)) localStorage.setItem(k, o.data[k]); });
+    try { if (o.data.pcDrawings_v1) { const m = {}; Object.keys(JSON.parse(o.data.pcDrawings_v1)).forEach(k => { m[k] = Date.now(); }); localStorage.setItem("pcDrMeta_v1", JSON.stringify(m)); } } catch (_) {}
     location.reload();
   } catch (err) { alert("Restore failed: " + err.message); }
 };
