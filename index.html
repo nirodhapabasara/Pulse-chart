@@ -3143,6 +3143,15 @@ function renderHub() {
     tile("📊", "Chart type", () => { hubView = "ctype"; renderHub(); }),
     tile("🗂", "Object Tree", () => { hubView = "tree"; renderHub(); }),
     tile("✏", "Drawing tools", hubGo(() => $("drawBtn").click())));
+  /* v96: locks, jump-to-drawings and account (phone layout uses this hub, not the desktop menu) */
+  H.appendChild(el("div", "shd", "Locks & account"));
+  const loggedIn = document.body.getAttribute("data-auth") === "in";
+  grid("two",
+    tile("🔐", "Lock chart " + (LK.chart ? "on" : "off"), () => { lkToggle("chart"); renderHub(); }, { on: LK.chart }),
+    tile("↕", "Lock price scale " + (LK.scale ? "on" : "off"), () => { lkToggle("scale"); renderHub(); }, { on: LK.scale }),
+    tile("⚖", "Lock price:bar ratio " + (LK.ratio ? "on" : "off"), () => { lkToggle("ratio"); renderHub(); }, { on: LK.ratio }),
+    tile("🎯", "Go to my drawings", hubGo(() => drGoto())),
+    loggedIn ? tile("🚪", "Log out", hubGo(() => $("logoutBtn").click())) : tile("🔑", "Log in / Sign up", hubGo(() => $("loginBtn").click())));
 }
 
 /* ---------- pattern icons (TradingView style) ---------- */
