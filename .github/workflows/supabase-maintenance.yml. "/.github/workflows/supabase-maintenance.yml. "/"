@@ -1,0 +1,63 @@
+name: Supabase maintenance
+
+# Put this file in your repo at:  .github/workflows/supabase-maintenance.yml
+# Secrets needed (repo -> Settings -> Secrets and variables -> Actions):
+#   SUPABASE_URL        e.g. https://abcdxyz.supabase.co
+#   SUPABASE_ANON_KEY   the public anon key (same one used in index.html)
+#   SUPABASE_DB_URL     Session pooler connection string from Supabase
+#                       (Project -> Connect -> Session pooler), with your DB password filled in
+#   BACKUP_PASSPHRASE   any long random text; you need it later to open the backup
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"   # Monday 03:00 UTC: keep-alive + backup
+    - cron: "0 3 * * 4"   # Thursday 03:00 UTC: keep-alive only
+  workflow_dispatch: {}   # lets you run it by hand from the Actions tab
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase (small database read)
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          curl -fsS "$URL/rest/v1/drawings?select=symbol&limit=1" \
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY"
+          echo
+
+  backup:
+    # weekly on Monday, or when started by hand
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 3 * * 1'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install a recent pg_dump
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+
+      - name: Dump the public schema (your tables, including payments and drawings)
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          /usr/lib/postgresql/17/bin/pg_dump "$DB_URL" \
+            --schema=public --no-owner --no-privileges -Fc -f backup.dump
+          ls -l backup.dump
+
+      - name: Encrypt (so nobody can read it, even if the repo is public)
+        env:
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" \
+            --symmetric --cipher-algo AES256 -o backup.dump.gpg backup.dump
+          rm backup.dump
+
+      - name: Keep the encrypted backup for 30 days
+        uses: actions/upload-artifact@v4
+        with:
+          name: supabase-backup-${{ github.run_id }}
+          path: backup.dump.gpg
+          retention-days: 30
