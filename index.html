@@ -623,7 +623,9 @@ let indT = 0, indQ = null;
 const indUpdT = () => { if (Date.now() - indT > 250) { indT = Date.now(); indUpd(); } else if (!indQ) indQ = setTimeout(() => { indQ = null; indT = Date.now(); indUpd(); }, 250); };
 const updS = c => { const prevClose = all.length > 1 ? all[all.length - 2].close : null; series.update(pcPoint(conv(c), prevClose)); if (volS) volS.update(volD(c)); indUpdT(); };
 function mkSeries() {
+  if (cfg.type === "cash" || cfg.type === "wave") cfg.type = "candle"; /* v96: these chart types were removed; NeoWave cash data is now an indicator */
   const t = cfg.type, u = cfg.up, d = cfg.down, cm = { priceLineVisible:cfg.pline, priceLineStyle:1, priceLineWidth:1, priceFormat:pFmt() };
+  if (t === "cwave") { const cd = cwD(), tr = "rgba(0,0,0,0)", fu = cd && cd.cs ? u + "30" : tr, fd = cd && cd.cs ? d + "30" : tr; return chart.addCandlestickSeries(Object.assign({ upColor:fu, downColor:fd, wickUpColor:fu, wickDownColor:fd, borderVisible:false }, cm)); }
   if (t === "line") return chart.addLineSeries(Object.assign({ color:u, lineWidth:2 }, cm));
   if (t === "area") return chart.addAreaSeries(Object.assign({ lineColor:u, topColor:u + "66", bottomColor:u + "05", lineWidth:2 }, cm));
   if (t === "bars" || t === "cash") return chart.addBarSeries(Object.assign({ upColor:u, downColor:d }, cm));
@@ -717,7 +719,6 @@ let wsFail = 0, wsRetry = null, hiddenAt = 0, errT = 0;
 const killWs = () => { if (klineWs) { klineWs.onclose = null; try { klineWs.close(); } catch (_) {} } };
 async function load() {
   try { drSave(false); } catch (e) {}
-  if (cfg.type === "cash" && isF(symbol)) symbol = raw(symbol); /* cash data = spot market only, no futures */
   dirty = true; if (rp) endReplay();
   if (sel && !mine().includes(sel)) select(null);
   $("err").textContent = "";
@@ -1640,6 +1641,7 @@ function paint() {
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.clip();
   try { drawHeat(w, h); } catch (e) { console.error(e); }
   try { drawVwBg(); } catch (e) { console.error(e); }
+  try { cwDraw(w, h); } catch (e) { console.error(e); }
   try { spDraw(w, h); } catch (e) { console.error(e); }
   [...(hideAll ? [] : mine()), ...(draft ? [draft] : [])].forEach(d => {
     let L = null; try { L = layout(d, w, h); } catch (e) { console.error(e); } if (!L) return;
@@ -2443,7 +2445,6 @@ function drawHeat(w, h) {
 const CAT = [
   { t:"sma", n:"SMA · Simple Moving Average", g:"o", p:20, c:"#f5a623" }, { t:"ema", n:"EMA · Exponential Moving Average", g:"o", p:21, c:"#26a69a" },
   { t:"bb", n:"Bollinger Bands", g:"o", p:20, k:2, c:"#9c6ade" }, { t:"vwap", n:"VWAP · Volume Weighted Avg Price (daily)", g:"o", c:"#4aa3ff" },
-  { t:"cash", n:"Cash / Spot Price (NeoWave reference line)", g:"o", c:"#ffa726" },
   { t:"svp", n:"Session Volume Profile", g:"o", p:30, k:70, an:"day", c:"#4aa3ff" }, { t:"mpf", n:"Market Profile (TPO)", g:"o", p:40, k:70, q:30, an:"day", c:"#26a69a" },
   { t:"vol", n:"Volume", g:"p" }, { t:"rsi", n:"RSI · Relative Strength Index", g:"p", p:14, c:"#9c6ade" },
   { t:"macd", n:"MACD", g:"p", p:12, q:26, r:9, c:"#2962ff" }, { t:"stoch", n:"Stochastic Oscillator", g:"p", p:14, q:3, c:"#2962ff" },
@@ -2502,7 +2503,7 @@ function spDraw(w, h) {
     ctx.globalAlpha = 1; });
 }
 let IND = [], IS = {};
-try { const sv = JSON.parse(localStorage.getItem("ind2")); if (Array.isArray(sv)) IND = sv.filter(i => i.t !== "liqev" && i.t !== "obmap"); } catch(e){}
+try { const sv = JSON.parse(localStorage.getItem("ind2")); if (Array.isArray(sv)) IND = sv.filter(i => i.t !== "liqev" && i.t !== "obmap" && i.t !== "cash"); } catch(e){}
 const saveInd = () => { try { localStorage.setItem("ind2", JSON.stringify(IND)); } catch(e){} };
 const sma = (a, n) => { const o = []; let t = 0; a.forEach((v, i) => { t += v; if (i >= n) t -= a[i - n]; o.push(i >= n - 1 ? t / n : null); }); return o; };
 const ema = (a, n) => { const k = 2 / (n + 1); let e = null; return a.map((v, i) => { if (v == null) return null; e = e == null ? v : v * k + e * (1 - k); return i < n - 1 ? null : e; }); };
@@ -2513,28 +2514,120 @@ const rsiC = (a, n) => { const o = [null]; let g = 0, l = 0; for (let i = 1; i <
   if (i <= n) { g += u / n; l += v / n; o.push(i === n ? 100 - 100 / (1 + g / (l || 1e-9)) : null); } else { g = (g * (n - 1) + u) / n; l = (l * (n - 1) + v) / n; o.push(100 - 100 / (1 + g / (l || 1e-9))); } } return o; };
 const bbC = (a, n, k) => { const m = sma(a, n); return a.map((_, i) => { if (m[i] == null) return null; let t = 0; for (let j = i - n + 1; j <= i; j++) t += (a[j] - m[i]) ** 2; const d = Math.sqrt(t / n) * k; return [m[i] + d, m[i], m[i] - d]; }); };
 const vwapC = c => { let pv = 0, vv = 0, day = -1; return c.map(x => { const dd = Math.floor(x.time / 86400); if (dd !== day) { day = dd; pv = vv = 0; } const v = x.v || 1; pv += (x.high + x.low + x.close) / 3 * v; vv += v; return pv / vv; }); };
-const CASH = { sym:"", tf:"", series:null, timer:null };
-const cashOn = () => IND.some(d => d.on && d.t === "cash");
-function cashTeardown() { if (CASH.series) { try { chart.removeSeries(CASH.series); } catch (_) {} CASH.series = null; } if (CASH.timer) { clearInterval(CASH.timer); CASH.timer = null; } CASH.sym = ""; CASH.tf = ""; }
-async function cashFetch() {
-  if (!cashOn() || !series) return;
-  const sp = raw(symbol);
-  try {
-    const r = await fetch(`${REST}/klines?symbol=${sp}&interval=${apiItv(tf)}&limit=500`);
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const rows = await r.json();
-    if (!cashOn() || sp !== raw(symbol)) return;
-    const data = rows.map(toCandle).map(c => ({ time:c.time, value:c.close }));
-    if (!CASH.series) { const d = IND.find(x => x.on && x.t === "cash"); CASH.series = chart.addLineSeries({ color:(d && d.c) || "#ffa726", lineWidth:1, priceLineVisible:false, lastValueVisible:true, crosshairMarkerVisible:true, title:"Cash" }); }
-    CASH.series.setData(data); dirty = true;
-  } catch (e) { console.error(e); }
+/* ---------- v96: NEoWave Chart (Cash Data) indicator: highs & lows of every cash-data period joined in the order they happened ---------- */
+const CW = { chart:null, series:null, key:"", R:null, tab:"in" };
+const CWO = [["s300","5 minutes"],["s600","10 minutes"],["s900","15 minutes"],["s1500","25 minutes"],["s1800","30 minutes"],["s2700","45 minutes"],["s3600","60 minutes"],["s4500","75 minutes"],["s5400","90 minutes"],["s7200","2 hours"],["s7500","125 minutes"],["s10800","3 hours"],["s14400","4 hours"],["s21600","6 hours"],["s43200","12 hours"],["s86400","1 day"],["s172800","2 days"],["s259200","3 days"],["s604800","1 week"],["s1209600","2 weeks"],["m1","1 month"],["m2","2 months"],["m3","3 months"],["m6","6 months"],["m12","12 months"]];
+const CWD = { cb:true, np:15, tM:"m12", tW:"m6", tD:"m1", t75:"s604800", t15:"s86400", t5:"s7500", t3:"s4500", t1:"s1500", lw:1, dv:true, dc:"#e1e3ea", bg:false, bgc:"#808080", ln:true, tb:false, pr:-1, sl:true, cs:false, vis:{ m:true, h:true, d:true, w:true } };
+function cwFix(d) {
+  if (d.v2 !== 1) { Object.keys(d).forEach(k => { if (k in CWD) delete d[k]; }); d.c = "#ffffff"; d.v2 = 1; }
+  Object.keys(CWD).forEach(k => { if (d[k] == null) d[k] = JSON.parse(JSON.stringify(CWD[k])); });
 }
+const cwD = () => { if (cfg.type !== "cwave") return null; if (!cfg.cw || typeof cfg.cw !== "object") cfg.cw = {}; cwFix(cfg.cw); return cfg.cw; }; /* chart-type settings live in cfg.cw */
+const cashOn = () => !!cwD();
+function cwSpec(d) {
+  const n = all.length, st = n > 1 ? all[n - 1].time - all[n - 2].time : 300, near = x => Math.abs(st - x) < 2;
+  let v = null;
+  if (!d.cb) v = st >= 2400000 ? d.tM : (st >= 600000 && st < 700000) ? d.tW : near(86400) ? d.tD : near(4500) ? d.t75 : near(900) ? d.t15 : near(300) ? d.t5 : near(180) ? d.t3 : near(60) ? d.t1 : null; /* other timeframes: use the candle count */
+  if (!v) { const np = Math.max(1, Math.round(+d.np || 15)); return { k:"s", sec:np * st, st:st, label:np + " candles" }; }
+  const o = CWO.find(x => x[0] === v), label = o ? o[1] : v;
+  return v[0] === "m" ? { k:"m", n:+v.slice(1), st:st, label:label } : { k:"s", sec:Math.max(st, +v.slice(1)), st:st, label:label };
+}
+function cwKey(time, sp) {
+  if (sp.k === "m") { const dt = new Date(time * 1000); return Math.floor((dt.getUTCFullYear() * 12 + dt.getUTCMonth()) / sp.n); }
+  return Math.floor((time - (sp.sec >= 86400 ? 345600 : 0)) / sp.sec);
+}
+function cwCalc(d) {
+  const n = all.length, sp = cwSpec(d), R = { data:[], marks:[], bounds:[], label:sp.label, mono:0 };
+  if (n < 2) return R;
+  const seq = []; let key = null, hi = 0, lo = 0, hiI = 0, loI = 0;
+  const flush = () => {
+    const same = hiI === loI, lowFirst = loI < hiI || (same && all[loI].close >= all[loI].open); /* same candle: order guessed from its colour = "suspicious" monowave */
+    const L = { i:loI, v:lo, h:false, s:same }, H = { i:hiI, v:hi, h:true, s:same };
+    seq.push(lowFirst ? L : H); seq.push(lowFirst ? H : L);
+  };
+  for (let i = 0; i < n; i++) {
+    const kk = cwKey(all[i].time, sp), c = all[i];
+    if (kk !== key) { if (key !== null) flush(); key = kk; hi = c.high; lo = c.low; hiI = i; loI = i; R.bounds.push(i); continue; }
+    if (c.high > hi) { hi = c.high; hiI = i; }
+    if (c.low < lo) { lo = c.low; loI = i; }
+  }
+  flush(); R.bounds.push(n);
+  const out = [];
+  for (const p of seq) { const q = out[out.length - 1]; if (q && q.h === p.h) { if (p.h ? p.v >= q.v : p.v <= q.v) out[out.length - 1] = p; continue; } out.push(p); } /* two highs (or lows) in a row = one longer leg */
+  let prev = -1;
+  for (const p of out) { let i = p.i; if (i <= prev) i = prev + 1; if (i >= n) break; prev = i;
+    R.data.push({ time:all[i].time, value:p.v });
+ } /* v96: no "?" markers */
+  R.mono = Math.max(0, R.data.length - 1);
+  return R;
+}
+function cwVisible(d) { const n = all.length, st = n > 1 ? all[n - 1].time - all[n - 2].time : 300; return !!d.vis[st < 3600 ? "m" : st < 86400 ? "h" : st < 604800 ? "d" : "w"]; }
+function cashTeardown() { if (CW.series && CW.chart === chart) { try { chart.removeSeries(CW.series); } catch (_) {} } CW.series = null; CW.key = ""; CW.R = null; CW.chart = chart; }
 function cashEnsure() {
-  if (!cashOn()) { cashTeardown(); return; }
-  if (CASH.sym !== symbol || CASH.tf !== tf) {
-    CASH.sym = symbol; CASH.tf = tf; cashFetch();
-    if (CASH.timer) clearInterval(CASH.timer);
-    CASH.timer = setInterval(cashFetch, 15000);
+  const d = cwD();
+  if (!d || !chart || !all.length) { if (CW.series || CW.R || CW.lbl) { cashTeardown(); CW.lbl = ""; dirty = true; try { legend(); } catch (e) {} } return; }
+  cwFix(d);
+  if (CW.chart !== chart) { CW.chart = chart; CW.series = null; CW.key = ""; }
+  const vis = cwVisible(d), l = all[all.length - 1];
+  const key = [all.length, all[0].time, l.time, l.high, l.low, l.close, vis, d.ln, d.cb, d.np, d.tM, d.tW, d.tD, d.t75, d.t15, d.t5, d.t3, d.t1, d.c, d.lw].join("|");
+  if (key === CW.key) return;
+  CW.key = key;
+  CW.R = vis ? cwCalc(d) : null;
+  { const lb = cwLabel(d); if (lb !== CW.lbl) { CW.lbl = lb; try { legend(); } catch (e) {} } }
+  if (!vis || !d.ln || !CW.R) { if (CW.series) { try { chart.removeSeries(CW.series); } catch (_) {} CW.series = null; } dirty = true; return; }
+  try {
+    if (!CW.series) CW.series = chart.addLineSeries({ color:d.c, lineWidth:d.lw, priceLineVisible:false, lastValueVisible:false, crosshairMarkerVisible:false });
+    else CW.series.applyOptions({ color:d.c, lineWidth:d.lw });
+    CW.series.setData(CW.R.data); CW.series.setMarkers(CW.R.marks);
+  } catch (e) { console.error(e); }
+  dirty = true;
+}
+function cwLabel(i) { cwFix(i); return "NEoWave Chart" + (i.sl === false ? "" : " (" + (CW.R && CW.R.label ? CW.R.label : (i.cb ? i.np + " candles" : "cash data")) + ")"); }
+function cwDraw(w, h) { /* background bands, timeframe dividers, info table */
+  const d = cwD(); if (!d || !CW.R || !all.length) return; cwFix(d);
+  const B = CW.R.bounds, xs = B.map(i => X(i - 0.5));
+  if (d.bg) { ctx.save(); ctx.globalAlpha = 0.12; ctx.fillStyle = d.bgc;
+    for (let j = 1; j + 1 < B.length; j += 2) { const x0 = xs[j], x1 = xs[j + 1]; if (x0 == null || x1 == null || x1 < 0 || x0 > w) continue; ctx.fillRect(x0, 0, x1 - x0, h); } ctx.restore(); }
+  if (d.dv) { ctx.save(); ctx.strokeStyle = d.dc; ctx.globalAlpha = 0.55; ctx.lineWidth = 1; ctx.beginPath();
+    xs.forEach(x => { if (x == null || x < 0 || x > w) return; const px = Math.round(x) + 0.5; ctx.moveTo(px, 0); ctx.lineTo(px, h); }); ctx.stroke(); ctx.restore(); }
+  if (d.tb) {
+    const last = all[all.length - 1].close, pt = d.pr >= 0 ? last.toFixed(d.pr) : String(+last.toPrecision(8));
+    const rows = [["Symbol", raw(symbol)], ["Base TF", String(tf)], ["Cash data TF", CW.R.label], ["Monowaves", String(CW.R.mono)], ["Live price", pt]];
+    ctx.save(); ctx.font = "11px sans-serif"; const bw = 190, bh = rows.length * 16 + 10, x0 = w - bw - 8, y0 = 8;
+    ctx.globalAlpha = 0.85; ctx.fillStyle = "#1e222d"; ctx.fillRect(x0, y0, bw, bh); ctx.globalAlpha = 1; ctx.fillStyle = "#d1d4dc";
+    rows.forEach((r, j) => { ctx.textAlign = "left"; ctx.fillText(r[0], x0 + 8, y0 + 18 + j * 16); ctx.textAlign = "right"; ctx.fillText(r[1], x0 + bw - 8, y0 + 18 + j * 16); }); ctx.restore();
+  }
+}
+function cwPanel(B, d, el, redo) {
+  cwFix(d);
+  const row = (lab, ...c) => { const r = el("div", "srow"), g = el("span", "grp"); g.append(...c); r.append(el("span", "", lab), g); B.appendChild(r); };
+  const sel = (o, v, f) => { const s = el("select"); o.forEach(([val, t]) => { const x = el("option", "", t); x.value = val; if (String(val) === String(v)) x.selected = true; s.appendChild(x); }); s.onchange = () => f(s.value); return s; };
+  const cb = (v, f) => { const c = el("input"); c.type = "checkbox"; c.checked = v; c.onchange = () => f(c.checked); return c; };
+  const num = (v, f) => { const i = el("input"); i.type = "number"; i.step = 1; i.min = 1; i.value = v; i.style.width = "58px"; i.onchange = () => f(Math.max(1, Math.round(+i.value || 1))); return i; };
+  const col = (v, f) => { const c = el("input"); c.type = "color"; c.value = v; c.oninput = () => { f(c.value); saveInd(); saveCfg(); mkInd(); indSet(); dirty = true; }; return c; };
+  const on = el("button", d.on ? "on" : "", d.on ? "On" : "Off"); on.onclick = () => { d.on = !d.on; redo(); };
+  if (d !== cfg.cw) row("NEoWave Chart", on);
+  const tabs = el("div", "srow"); [["in", "Inputs"], ["st", "Style"], ["vi", "Visibility"]].forEach(([k, t]) => { const b = el("button", CW.tab === k ? "on" : "", t); b.onclick = () => { CW.tab = k; renderInd(); }; tabs.appendChild(b); }); B.appendChild(tabs);
+  if (CW.tab === "in") {
+    row("Cash Data Based on Candles", cb(d.cb, v => { d.cb = v; redo(); }));
+    row("Cash Data Period (No. of candles)", num(d.np, v => { d.np = v; redo(); }));
+    [["Monthly", "tM"], ["Weekly", "tW"], ["Daily", "tD"], ["75m", "t75"], ["15m", "t15"], ["5m", "t5"], ["3m", "t3"], ["1m", "t1"]].forEach(([n, k]) => row("Cash Data Timeframe for " + n, sel(CWO, d[k], v => { d[k] = v; redo(); })));
+    row("Wave Color", col(d.c, v => { d.c = v; }));
+    row("Line Width", sel([[1, "1"], [2, "2"], [3, "3"], [4, "4"]], d.lw, v => { d.lw = +v; redo(); }));
+    row("Timeframe Divider", cb(d.dv, v => { d.dv = v; redo(); }));
+    row("TF Divider Color", col(d.dc, v => { d.dc = v; }));
+  } else if (CW.tab === "st") {
+    row("Background Color", cb(d.bg, v => { d.bg = v; redo(); }), col(d.bgc, v => { d.bgc = v; }));
+    row("Show candles (faint)", cb(d.cs, v => { d.cs = v; saveCfg(); applyCfg(); renderInd(); }));
+    B.appendChild(el("div", "sec", "GRAPHIC OBJECTS"));
+    row("Lines", cb(d.ln, v => { d.ln = v; redo(); }));
+    row("Tables", cb(d.tb, v => { d.tb = v; redo(); }));
+    B.appendChild(el("div", "sec", "OUTPUT VALUES"));
+    row("Precision", sel([[-1, "Default"], [0, "0"], [1, "1"], [2, "2"], [3, "3"], [4, "4"], [5, "5"], [6, "6"], [7, "7"], [8, "8"]], d.pr, v => { d.pr = +v; redo(); }));
+    B.appendChild(el("div", "sec", "INPUT VALUES"));
+    row("Inputs in status line", cb(d.sl, v => { d.sl = v; redo(); }));
+  } else {
+    [["Minutes", "m"], ["Hours", "h"], ["Days", "d"], ["Weeks & months", "w"]].forEach(([n, k]) => row(n, cb(d.vis[k], v => { d.vis[k] = v; redo(); })));
   }
 }
 function mkInd() {
@@ -2585,10 +2678,11 @@ function indCalc() {
   return R;
 }
 function indSet() { hmEnsure(); cashEnsure(); if (!series || !all.length || !Object.keys(IS).length) return; const R = indCalc(); VW.R = R; Object.keys(IS).forEach(k => IS[k].forEach((s, j) => R[k] && s.setData(R[k][j]))); dirty = true; }
-function indUpd() { if (!all.length || !Object.keys(IS).length) return; const R = indCalc(); VW.R = R; dirty = true; Object.keys(IS).forEach(k => IS[k].forEach((s, j) => { const a = R[k] && R[k][j]; if (a && a.length) s.update(a[a.length - 1]); })); }
-const ilab = i => ({ liqmap:"Liq Heatmap", svp:"Session VP", mpf:"Market Profile", bb:"BB", vol:"Vol", macd:"MACD", stoch:"Stoch", wr:"%R" }[i.t] || i.t.toUpperCase()) + (i.p && i.t !== "macd" ? " " + i.p : "");
+function indUpd() { try { cashEnsure(); } catch (e) {} if (!all.length || !Object.keys(IS).length) return; const R = indCalc(); VW.R = R; dirty = true; Object.keys(IS).forEach(k => IS[k].forEach((s, j) => { const a = R[k] && R[k][j]; if (a && a.length) s.update(a[a.length - 1]); })); }
+const ilab = i => i.t === "cash" ? cwLabel(i) : ({ liqmap:"Liq Heatmap", svp:"Session VP", mpf:"Market Profile", bb:"BB", vol:"Vol", macd:"MACD", stoch:"Stoch", wr:"%R" }[i.t] || i.t.toUpperCase()) + (i.p && i.t !== "macd" ? " " + i.p : "");
 function legend() {
   const b = $("legend"); b.innerHTML = "";
+  { const cd = cwD(); if (cd) { const e = document.createElement("span"); e.className = "lg"; e.style.color = cd.c; e.textContent = cwLabel(cd); e.onclick = () => openIndOne(cd); b.appendChild(e); } }
   IND.filter(i => i.on).forEach(i => { const e = document.createElement("span"); e.className = "lg"; e.style.color = i.c || "#9aa4af"; e.textContent = ilab(i); e.onclick = () => openIndOne(i); b.appendChild(e); });
 }
 function vwPanel(B, d, el, redo) {
@@ -2618,7 +2712,7 @@ function renderInd() {
   const B = $("iB"); B.innerHTML = ""; const q = $("isearch").value.trim().toLowerCase();
   $("isearch").style.display = indOne ? "none" : "";
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
-  const redo = () => { saveInd(); mkInd(); indSet(); renderInd(); };
+  const redo = () => { saveInd(); if (indOne && indOne === cfg.cw) saveCfg(); mkInd(); indSet(); dirty = true; renderInd(); };
   const ctl = (d, gp) => {
     ["p", "k", "q", "r"].forEach(key => { if (d[key] == null) return; const i = el("input"); i.type = "number"; i.step = "any"; i.min = 1; i.value = d[key]; i.style.width = "58px"; i.onchange = () => { d[key] = Math.max(.5, +i.value || d[key]); redo(); }; gp.appendChild(i); });
     if (d.an != null) { const s = el("select"); [["day", "Day"], ["week", "Week"], ["month", "Month"]].forEach(([v, t]) => { const o = el("option", "", t); o.value = v; if (v === d.an) o.selected = true; s.appendChild(o); }); s.onchange = () => { d.an = s.value; redo(); }; gp.appendChild(s); }
@@ -2626,7 +2720,8 @@ function renderInd() {
     const t = el("button", d.on ? "on" : "", d.on ? "On" : "Off"); t.onclick = () => { d.on = !d.on; redo(); }; gp.appendChild(t);
   };
   if (indOne) {
-    const d = indOne; if (d.t === "vwap") vwPanel(B, d, el, redo); else { const r = el("div", "srow"), gp = el("span", "grp"); ctl(d, gp); r.append(el("b", "", d.n), gp); B.appendChild(r); }
+    const d = indOne; if (d.t === "vwap") vwPanel(B, d, el, redo); else if (d.t === "cash") cwPanel(B, d, el, redo); else { const r = el("div", "srow"), gp = el("span", "grp"); ctl(d, gp); r.append(el("b", "", d.n), gp); B.appendChild(r); }
+    if (d === cfg.cw) { const cl = el("button", "", "✕ Close"); cl.style.marginTop = "10px"; cl.onclick = () => { indOne = null; $("isheet").style.display = "none"; }; B.appendChild(cl); return; }
     const rm = el("button", "", "🗑 Remove indicator"); rm.style.margin = "10px 8px 0 0"; rm.onclick = () => { IND.splice(IND.indexOf(d), 1); indOne = null; $("isheet").style.display = "none"; saveInd(); mkInd(); indSet(); };
     const bk = el("button", "", "← All indicators"); bk.style.marginTop = "10px"; bk.onclick = () => { indOne = null; renderInd(); };
     B.append(rm, bk); return;
@@ -2721,7 +2816,6 @@ function updateScaleLines() {
   }
 }
 function applyCfg() {
-  if (cfg.type === "cash" && isF(symbol)) { symbol = raw(symbol); try { flash("Cash data = spot price (futures switched to spot)"); } catch (e) {} load(); }
   const vr = chart.timeScale().getVisibleLogicalRange();
   build(); if (all.length) setS(all);
   if (vr) chart.timeScale().setVisibleLogicalRange(vr);
@@ -2830,7 +2924,7 @@ function renderCfgSymbol() {
   $("cTitle").textContent = "Symbol"; $("cBack").style.display = "";
   const B = $("cB"); B.innerHTML = ""; const H = cH(B);
   H.cap("Chart type");
-  H.row("Type", H.opts([["Candles","candle"],["Hollow","hollow"],["Bars","bars"],["Line","line"],["Area","area"],["Cash data","cash"]], cfg.type, v => cfg.type = v));
+  H.row("Type", H.opts([["Candles","candle"],["Hollow","hollow"],["Bars","bars"],["Line","line"],["Area","area"],["NeoWave Cash Data","cwave"]], cfg.type, v => cfg.type = v));
   H.cap("Candles");
   H.ck("Color bars based on previous close", "pcClose");
   const swU = ["#26a69a","#4caf50","#089981","#2962ff","#ffffff"], swD = ["#ef5350","#f23645","#ffffff","#000000","#ff9800"];
@@ -3104,8 +3198,9 @@ function renderHub() {
   }
   if (hubView === "ctype") {
     H.appendChild(el("h3", "", "Chart type"));
-    grid("two", ...[["▮▯", "Candles", "candle"], ["▯", "Hollow candles", "hollow"], ["⊢", "Bars", "bars"], ["📈", "Line", "line"], ["◢", "Area", "area"], ["💵", "Cash data (spot, NEoWave)", "cash"]].map(([i, l, v]) =>
+    grid("two", ...[["▮▯", "Candles", "candle"], ["▯", "Hollow candles", "hollow"], ["⊢", "Bars", "bars"], ["📈", "Line", "line"], ["◢", "Area", "area"], ["〰", "NEoWave Cash Data", "cwave"]].map(([i, l, v]) =>
       tile(i, l, () => { cfg.type = v; saveCfg(); applyCfg(); renderHub(); }, { on: cfg.type === v })));
+    if (cfg.type === "cwave") grid("two", tile("⚙", "NEoWave Cash Data settings", hubGo(() => { const cd = cwD(); if (cd) openIndOne(cd); })));
     return;
   }
   if (hubView === "tree") {
