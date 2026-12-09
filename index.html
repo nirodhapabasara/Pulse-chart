@@ -2517,9 +2517,9 @@ const vwapC = c => { let pv = 0, vv = 0, day = -1; return c.map(x => { const dd 
 /* ---------- v96: NEoWave Chart (Cash Data) indicator: highs & lows of every cash-data period joined in the order they happened ---------- */
 const CW = { chart:null, series:null, key:"", R:null, tab:"in" };
 const CWO = [["s300","5 minutes"],["s600","10 minutes"],["s900","15 minutes"],["s1500","25 minutes"],["s1800","30 minutes"],["s2700","45 minutes"],["s3600","60 minutes"],["s4500","75 minutes"],["s5400","90 minutes"],["s7200","2 hours"],["s7500","125 minutes"],["s10800","3 hours"],["s14400","4 hours"],["s21600","6 hours"],["s43200","12 hours"],["s86400","1 day"],["s172800","2 days"],["s259200","3 days"],["s604800","1 week"],["s1209600","2 weeks"],["m1","1 month"],["m2","2 months"],["m3","3 months"],["m6","6 months"],["m12","12 months"]];
-const CWD = { cb:true, np:15, tM:"m12", tW:"m6", tD:"m1", t75:"s604800", t15:"s86400", t5:"s7500", t3:"s4500", t1:"s1500", lw:1, dv:true, dc:"#e1e3ea", bg:false, bgc:"#808080", ln:true, tb:false, pr:-1, sl:true, cs:false, vis:{ m:true, h:true, d:true, w:true } };
+const CWD = { cb:true, np:6, tM:"m12", tW:"m6", tD:"m1", t75:"s604800", t15:"s86400", t5:"s7500", t3:"s4500", t1:"s1500", lw:1, dv:true, dc:"#e1e3ea", bg:false, bgc:"#808080", ln:true, tb:false, pr:-1, sl:true, cs:false, vis:{ m:true, h:true, d:true, w:true, M:true } };
 function cwFix(d) {
-  if (d.v2 !== 1) { Object.keys(d).forEach(k => { if (k in CWD) delete d[k]; }); d.c = "#ffffff"; d.v2 = 1; }
+  if (d.v !== 3) { Object.keys(d).forEach(k => { if (k in CWD) delete d[k]; }); d.c = "#ffffff"; d.v = 3; }
   Object.keys(CWD).forEach(k => { if (d[k] == null) d[k] = JSON.parse(JSON.stringify(CWD[k])); });
 }
 const cwD = () => { if (cfg.type !== "cwave") return null; if (!cfg.cw || typeof cfg.cw !== "object") cfg.cw = {}; cwFix(cfg.cw); return cfg.cw; }; /* chart-type settings live in cfg.cw */
@@ -2561,7 +2561,7 @@ function cwCalc(d) {
   R.mono = Math.max(0, R.data.length - 1);
   return R;
 }
-function cwVisible(d) { const n = all.length, st = n > 1 ? all[n - 1].time - all[n - 2].time : 300; return !!d.vis[st < 3600 ? "m" : st < 86400 ? "h" : st < 604800 ? "d" : "w"]; }
+function cwVisible(d) { const n = all.length, st = n > 1 ? all[n - 1].time - all[n - 2].time : 300; return d.vis[st < 3600 ? "m" : st < 86400 ? "h" : st < 604800 ? "d" : st < 2400000 ? "w" : "M"] !== false; }
 function cashTeardown() { if (CW.series && CW.chart === chart) { try { chart.removeSeries(CW.series); } catch (_) {} } CW.series = null; CW.key = ""; CW.R = null; CW.chart = chart; }
 function cashEnsure() {
   const d = cwD();
@@ -2581,6 +2581,62 @@ function cashEnsure() {
     CW.series.setData(CW.R.data); CW.series.setMarkers(CW.R.marks);
   } catch (e) { console.error(e); }
   dirty = true;
+}
+function cwDialog() { /* full-screen settings dialog (same layout as the TradingView "NEoWave Chart" dialog): Inputs / Style / Visibility, Cancel / Ok */
+  const d = cwD(); if (!d) return;
+  const old = document.getElementById("cwDlg"); if (old) old.remove();
+  const snap = JSON.stringify(d); let tab = "in";
+  const E = (t, st, tx) => { const e = document.createElement(t); if (st) e.style.cssText = st; if (tx != null) e.textContent = tx; return e; };
+  const ov = E("div", "position:fixed;left:0;right:0;top:0;bottom:0;z-index:70;display:flex;flex-direction:column;background:var(--bg,#000);color:var(--fg,#d1d4dc);font-size:18px;"); ov.id = "cwDlg";
+  const apply = () => { try { saveCfg(); cashEnsure(); dirty = true; legend(); } catch (e) {} };
+  const cancel = () => { Object.keys(d).forEach(k => { delete d[k]; }); Object.assign(d, JSON.parse(snap)); apply(); ov.remove(); };
+  const box = "height:54px;width:200px;border:1px solid #666;border-radius:12px;background:transparent;color:inherit;font-size:19px;padding:0 14px;box-sizing:border-box;";
+  const chev = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23ccc' stroke-width='2.5'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E\") no-repeat right 14px center";
+  const hd = E("div", "display:flex;align-items:center;justify-content:space-between;padding:calc(18px + env(safe-area-inset-top,0px)) 20px 6px;");
+  hd.append(E("div", "font-size:30px;font-weight:700;", "NEoWave Chart"));
+  const xb = E("button", "background:none;border:0;color:inherit;font-size:34px;padding:0 6px;line-height:1;", "✕"); xb.onclick = cancel; hd.append(xb);
+  const tabs = E("div", "display:flex;gap:34px;margin:14px 20px 0;border-bottom:4px solid #3a3a3a;");
+  const body = E("div", "flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 20px 24px;");
+  const row = (lab, ctl, ind) => { const r = E("div", "display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:66px;" + (ind ? "padding-left:52px;" : "")); r.append(E("span", "flex:1;line-height:1.25;", lab)); if (ctl) r.append(ctl); return r; };
+  const chk = (lab, get, set) => { const r = E("label", "display:flex;align-items:center;gap:16px;min-height:60px;"), c = E("input"); c.type = "checkbox"; c.checked = !!get(); c.style.cssText = "width:34px;height:34px;flex:none;accent-color:#f0f3fa;"; c.onchange = () => { set(c.checked); apply(); }; r.append(c, E("span", "", lab)); return r; };
+  const num = key => { const i = E("input", box); i.type = "number"; i.min = 1; i.step = 1; i.value = d[key]; i.oninput = () => { const v = Math.round(+i.value); if (v >= 1) { d[key] = v; apply(); } }; return i; };
+  const sel = (key, opts, numeric) => { const x = E("select", box + "appearance:none;-webkit-appearance:none;background:" + chev + ";padding-right:40px;"); opts.forEach(o => { const op = E("option", "", o[1]); op.value = o[0]; if (String(o[0]) === String(d[key])) op.selected = true; x.append(op); }); x.onchange = () => { d[key] = numeric ? +x.value : x.value; apply(); }; return x; };
+  const col = key => { const w = E("div", "width:66px;height:54px;border:1px solid #666;border-radius:12px;padding:6px;box-sizing:border-box;flex:none;"), c = E("input", "width:100%;height:100%;border:0;padding:0;background:none;"); c.type = "color"; c.value = d[key]; c.oninput = () => { d[key] = c.value; apply(); }; w.append(c); return w; };
+  const sec = t => E("div", "font-size:16px;letter-spacing:1px;color:#8a8f98;margin:26px 0 6px;", t);
+  const draw = () => {
+    body.innerHTML = ""; tabs.innerHTML = "";
+    [["in", "Inputs"], ["st", "Style"], ["vi", "Visibility"]].forEach(([k, t]) => { const b = E("button", "background:none;border:0;border-bottom:4px solid " + (tab === k ? "#f0f3fa" : "transparent") + ";margin-bottom:-4px;padding:10px 0 12px;font-size:24px;font-weight:700;color:" + (tab === k ? "var(--fg,#fff)" : "#8a8f98") + ";", t); b.onclick = () => { tab = k; draw(); }; tabs.append(b); });
+    if (tab === "in") {
+      body.append(chk("Cash Data Based on Candles", () => d.cb, v => { d.cb = v; }));
+      body.append(row("Cash Data Period (No. of candles)", num("np")));
+      [["Monthly", "tM"], ["Weekly", "tW"], ["Daily", "tD"], ["75m", "t75"], ["15m", "t15"], ["5m", "t5"], ["3m", "t3"], ["1m", "t1"]].forEach(([n, k]) => body.append(row("Cash Data Timeframe for " + n, sel(k, CWO))));
+      body.append(row("Wave Color", col("c")));
+      body.append(row("Line Width", sel("lw", [[1, "1"], [2, "2"], [3, "3"], [4, "4"]], true)));
+      body.append(chk("Timeframe Divider", () => d.dv, v => { d.dv = v; }));
+      body.append(row("TF Divider Color", col("dc")));
+    } else if (tab === "st") {
+      body.append(chk("Background Color", () => d.bg, v => { d.bg = v; }));
+      body.append(row("Color 0", col("bgc"), true));
+      body.append(sec("GRAPHIC OBJECTS"));
+      body.append(chk("Lines", () => d.ln, v => { d.ln = v; }));
+      body.append(chk("Tables", () => d.tb, v => { d.tb = v; }));
+      body.append(sec("OUTPUT VALUES"));
+      body.append(row("Precision", sel("pr", [[-1, "Default"], [0, "0"], [1, "1"], [2, "2"], [3, "3"], [4, "4"], [5, "5"], [6, "6"], [7, "7"], [8, "8"]], true)));
+      body.append(sec("INPUT VALUES"));
+      body.append(chk("Inputs in status line", () => d.sl, v => { d.sl = v; }));
+    } else {
+      [["Minutes", "m"], ["Hours", "h"], ["Days", "d"], ["Weeks", "w"], ["Months", "M"]].forEach(([n, k]) => body.append(chk(n, () => d.vis[k] !== false, v => { d.vis[k] = v; })));
+    }
+  };
+  const ft = E("div", "display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px calc(14px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line,#333);position:relative;");
+  const dots = E("button", "border:1px solid #555;background:none;color:inherit;border-radius:12px;height:56px;width:116px;font-size:15px;letter-spacing:3px;", "○○○");
+  const menu = E("div", "display:none;position:absolute;left:20px;bottom:84px;background:#1e222d;border:1px solid #555;border-radius:12px;padding:6px;z-index:2;");
+  const rs = E("button", "background:none;border:0;color:#d1d4dc;font-size:18px;padding:12px 18px;", "Reset settings"); rs.onclick = () => { Object.keys(d).forEach(k => { delete d[k]; }); cwFix(d); apply(); menu.style.display = "none"; draw(); }; menu.append(rs);
+  dots.onclick = () => { menu.style.display = menu.style.display === "none" ? "block" : "none"; };
+  const cn = E("button", "border:2px solid #f0f3fa;background:none;color:inherit;border-radius:14px;height:56px;padding:0 30px;font-size:20px;", "Cancel"); cn.onclick = cancel;
+  const ok = E("button", "border:0;background:#f0f3fa;color:#000;border-radius:14px;height:56px;padding:0 36px;font-size:20px;font-weight:600;", "Ok"); ok.onclick = () => { apply(); ov.remove(); };
+  const rt = E("div", "display:flex;gap:12px;"); rt.append(cn, ok); ft.append(dots, rt, menu);
+  ov.append(hd, tabs, body, ft); document.body.appendChild(ov); draw();
 }
 function cwLabel(i) { cwFix(i); return "NEoWave Chart" + (i.sl === false ? "" : " (" + (CW.R && CW.R.label ? CW.R.label : (i.cb ? i.np + " candles" : "cash data")) + ")"); }
 function cwDraw(w, h) { /* background bands, timeframe dividers, info table */
@@ -2682,7 +2738,7 @@ function indUpd() { try { cashEnsure(); } catch (e) {} if (!all.length || !Objec
 const ilab = i => i.t === "cash" ? cwLabel(i) : ({ liqmap:"Liq Heatmap", svp:"Session VP", mpf:"Market Profile", bb:"BB", vol:"Vol", macd:"MACD", stoch:"Stoch", wr:"%R" }[i.t] || i.t.toUpperCase()) + (i.p && i.t !== "macd" ? " " + i.p : "");
 function legend() {
   const b = $("legend"); b.innerHTML = "";
-  { const cd = cwD(); if (cd) { const e = document.createElement("span"); e.className = "lg"; e.style.color = cd.c; e.textContent = cwLabel(cd); e.onclick = () => openIndOne(cd); b.appendChild(e); } }
+  { const cd = cwD(); if (cd) { const e = document.createElement("span"); e.className = "lg"; e.style.color = cd.c; e.textContent = cwLabel(cd); e.onclick = () => cwDialog(); b.appendChild(e); } }
   IND.filter(i => i.on).forEach(i => { const e = document.createElement("span"); e.className = "lg"; e.style.color = i.c || "#9aa4af"; e.textContent = ilab(i); e.onclick = () => openIndOne(i); b.appendChild(e); });
 }
 function vwPanel(B, d, el, redo) {
@@ -3200,7 +3256,7 @@ function renderHub() {
     H.appendChild(el("h3", "", "Chart type"));
     grid("two", ...[["▮▯", "Candles", "candle"], ["▯", "Hollow candles", "hollow"], ["⊢", "Bars", "bars"], ["📈", "Line", "line"], ["◢", "Area", "area"], ["〰", "NEoWave Cash Data", "cwave"]].map(([i, l, v]) =>
       tile(i, l, () => { cfg.type = v; saveCfg(); applyCfg(); renderHub(); }, { on: cfg.type === v })));
-    if (cfg.type === "cwave") grid("two", tile("⚙", "NEoWave Cash Data settings", hubGo(() => { const cd = cwD(); if (cd) openIndOne(cd); })));
+    if (cfg.type === "cwave") grid("two", tile("⚙", "NEoWave Cash Data settings", hubGo(() => cwDialog())));
     return;
   }
   if (hubView === "tree") {
