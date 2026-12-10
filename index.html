@@ -720,7 +720,9 @@ function setPct() {
 }
 let wsFail = 0, wsRetry = null, hiddenAt = 0, errT = 0;
 const killWs = () => { if (klineWs) { klineWs.onclose = null; try { klineWs.close(); } catch (_) {} } };
+let loadSeq = 0; /* v96: every load() gets a number; an older, slower response must never overwrite a newer one */
 async function load() {
+  const _seq = ++loadSeq;
   try { drSave(false); } catch (e) {}
   dirty = true; if (rp) endReplay();
   if (sel && !mine().includes(sel)) select(null);
@@ -731,6 +733,7 @@ async function load() {
     const r = await fetch(`${api(symbol)}/klines?symbol=${raw(symbol)}&interval=${apiItv(tf)}&limit=1000`);
     if (!r.ok) throw new Error("HTTP " + r.status);
     const rows = await r.json();
+    if (_seq !== loadSeq) return; /* a newer load() (other timeframe / reconnect) started meanwhile: ignore this stale answer */
     let data = rows.map(toCandle);
     if (AGGN[tf]) { rawM = data; data = aggK(rawM, AGGN[tf]); }
     const _oldAll = all;
@@ -754,11 +757,12 @@ async function load() {
       const c = { time:k.t/1000, open:+k.o, high:+k.h, low:+k.l, close:+k.c, v:+k.v, tb:+k.V };
       let cc = c;
       if (AGGN[tf]) { if (rawM.length && rawM[rawM.length - 1].time === c.time) rawM[rawM.length - 1] = c; else rawM.push(c); const ag = aggK(rawM, AGGN[tf]); cc = ag[ag.length - 1]; }
+      if (all.length && cc.time < all[all.length - 1].time) return; /* v96: never append an older candle (wrong timeframe / late message) */
       if (all.length && all[all.length - 1].time === cc.time) all[all.length - 1] = cc; else all.push(cc);
       updS(cc);
       setPrice(cc.close); setPct(); updateScaleLines();
     };
-  } catch (e) { $("err").textContent = "Data load wenne naha: " + e.message + (isF(symbol) ? " (Futures API eka oyage network ekata block wenna puluwan)" : "");
+  } catch (e) { if (_seq !== loadSeq) return; $("err").textContent = "Data load wenne naha: " + e.message + (isF(symbol) ? " (Futures API eka oyage network ekata block wenna puluwan)" : "");
     if (!rp) { wsFail++; clearTimeout(wsRetry); wsRetry = setTimeout(() => load(), Math.min(30000, 3000 * 2 ** Math.min(wsFail, 4))); } }
 }
 
