@@ -684,8 +684,11 @@ async function loadMore() {
     let older = rows.map(toCandle);
     if (AGGN[itv]) { rawM = older.concat(rawM); older = aggK(older, AGGN[itv]); }
     const vr = chart.timeScale().getVisibleLogicalRange();
+    const _oldAll = all;
     all = older.concat(all);
-    (drawings[sym] || []).forEach(d => { if (d.a) d.a.l += older.length; if (d.b) d.b.l += older.length; if (d.pts) d.pts.forEach(q => q.l += older.length); });
+    /* v96: re-place drawings by TIME, not by "+ number of new candles": markets with gaps (gold, stocks, weekends) have no candle for some times, so index maths moved old drawings and then saved the wrong time */
+    if (drFor === sym) drReproject(_oldAll);
+    else (drawings[sym] || []).forEach(d => { if (d.a) d.a.l += older.length; if (d.b) d.b.l += older.length; if (d.pts) d.pts.forEach(q => q.l += older.length); });
     dirty = true;
     setS(all);
     if (vr) chart.timeScale().setVisibleLogicalRange({ from:vr.from + older.length, to:vr.to + older.length });
