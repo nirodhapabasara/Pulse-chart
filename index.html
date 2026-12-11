@@ -954,8 +954,16 @@ function drTimeIn(arr, l) {
 /* v96: called synchronously inside load() right after "all" is replaced (timeframe change, reconnect, tab return...), so drawings always stay on the same TIME */
 function drReproject(oldAll) {
   if (!oldAll || !oldAll.length || !all.length) return;
-  const fix = q => { if (q && typeof q.l === "number" && isFinite(q.l)) q.l = idxAtTime(drTimeIn(oldAll, q.l)); };
-  (drawings[drFor] || []).forEach(d => { fix(d.a); fix(d.b); if (Array.isArray(d.pts)) d.pts.forEach(fix); });
+  const seen = new Set(); /* a point object that appears twice must be moved only once */
+  const fix = q => {
+    if (!q || typeof q.l !== "number" || !isFinite(q.l) || seen.has(q)) return;
+    seen.add(q);
+    const nl = idxAtTime(drTimeIn(oldAll, q.l));
+    if (isFinite(nl)) q.l = nl;
+  };
+  const one = d => { if (!d) return; fix(d.a); fix(d.b); if (Array.isArray(d.pts)) d.pts.forEach(fix); };
+  (drawings[drFor] || []).forEach(one);
+  one(draft); /* a stroke that is still being drawn must move too (old data loads / timeframe changes while the finger is down) */
   dirty = true;
 }
 function drRehydrate() {
@@ -1062,7 +1070,7 @@ function drSave(force) {
     drLast = sig2;
     if (ser.length) drStore[drFor] = ser; else delete drStore[drFor];
     localStorage.setItem(DR_KEY, JSON.stringify(drStore));
-    if (prevSer !== sig2) { drMeta[drFor] = Date.now(); drMetaSave(); drQueue(drFor); } /* v96: real change -> cloud */
+    if (prevSer !== sig2) { drMeta[drFor] = Date.now(); drMetaSave(); drQueue(drFor); try { localStorage.setItem("pcLastView_v1", JSON.stringify({ symbol:drFor, tf:tf, at:Date.now() })); } catch (e) {} } /* v96: real change -> cloud */
   } catch (e) {}
 }
 function drHydrate() {
@@ -1329,7 +1337,7 @@ function layoutX(d, pw, ph) {
     case "sine": { const hp = B[0] - A[0]; if (Math.abs(hp) < 3) break; const pts = [];
       for (let x = 0; x <= pw; x += 4) pts.push([x, (A[1] + B[1]) / 2 - (B[1] - A[1]) / 2 * Math.cos(Math.PI * (x - A[0]) / hp)]); st(poly(pts)); } break;
     case "pos": { const q = posCalc(d, pts), up = q.up, tc = s.tgc || "#26a69a", sc = s.stc || "#ef5350", lc = s.lc || "#9aa4af", ld = s.ld || 0, tcol = s.tc || "#fff";
-      let x0 = Math.min(A[0], B[0]), x1 = Math.max(A[0], B[0]); if (Math.abs(lg(1) - lg(0)) < 1e-6 && x1 - x0 < 30) x1 = x0 + 90; else if (x1 - x0 < 3) x1 = x0 + 3;
+      let x0 = Math.min(A[0], B[0]), x1 = Math.max(A[0], B[0]); if (Math.abs(lg(1) - lg(0)) < 1e-6 && x1 - x0 < 30) x1 = x0 + 90; else if (x1 - x0 < 60) x1 = x0 + 60; /* v96: on a bigger timeframe the box covers less than one candle and became a 3px sliver that looked "missing" */
       fl(rect(x0, A[1], x1, B[1]), tc, s.tga == null ? .25 : s.tga); fl(rect(x0, A[1], x1, C[1]), sc, s.sta == null ? .25 : s.sta);
       ln([x0, A[1]], [x1, A[1]], { c:lc, dash:ld }); ln([x0, B[1]], [x1, B[1]], { c:tc, dash:ld }); ln([x0, C[1]], [x1, C[1]], { c:sc, dash:ld });
       const lab = (t, cx, y, c) => { const w = Math.max(30, t.length * SZ * .58 + 14), h = SZ + 8, x = Math.min(Math.max(cx, w / 2 + 3), pw - w / 2 - 3); fl(rect(x - w / 2, y - h / 2, x + w / 2, y + h / 2), c, .95); tx(t, x, y + SZ * .35, { c:tcol }); };
@@ -3244,6 +3252,8 @@ $("vtog").onclick = () => { const h = document.body.classList.toggle("vhide"); t
   Object.defineProperty(CanvasRenderingContext2D.prototype, "font", { configurable:true, enumerable:d.enumerable, get() { return d.get.call(this); },
     set(v) { try { const c = this.canvas; if (c && c.closest && c.closest("#main") && c.clientWidth < 150 && typeof v === "string" && !/bold/.test(v)) v = "bold " + v; } catch(e){} d.set.call(this, v); } });
 })();
+/* v96: open the coin + timeframe where a drawing was last added / changed (also after a refresh) */
+try { const lv = JSON.parse(localStorage.getItem("pcLastView_v1")); if (lv && typeof lv.symbol === "string" && lv.symbol && ITV[lv.tf]) { symbol = lv.symbol; tf = lv.tf; } } catch (e) {}
 applyDesk(); build(); mark(); renderFavs(); startTicker(); load(); tick();
 
 /* ---------- Analysis hub ---------- */
