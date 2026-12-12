@@ -2731,6 +2731,8 @@ function drLogEv(ev) { /* v96: short journal of where every drawing sits (in tim
 function drReport() { /* v96: shows, for the CURRENT timeframe, where every drawing really is and why it is (not) drawn: send a screenshot of this */
   const pa = plotArea(), n = all.length, iso = t => new Date(t * 1000).toISOString().slice(5, 16).replace("T", " "), f = v => v == null || !isFinite(v) ? "null" : String(Math.round(v));
   const vr = chart.timeScale().getVisibleLogicalRange(), L = [];
+  let _off = "n/a"; try { const ts = chart.timeScale(), x1 = ts.timeToCoordinate(all[0].time), x0 = ts.logicalToCoordinate(0), x2 = ts.logicalToCoordinate(1); if (x1 != null && x0 != null && x2 != null && x2 !== x0) _off = ((x1 - x0) / (x2 - x0)).toFixed(2); } catch (e) {}
+  L.push("build v98   index offset " + _off + " (must be 0.00)");
   L.push("symbol " + symbol + "   tf " + tf + "   candles " + n + (n ? "   first " + iso(all[0].time) + "   last " + iso(all[n - 1].time) : "") + "   (UTC)");
   L.push("plot " + f(pa.w) + "x" + f(pa.h) + "   visible bars " + (vr ? vr.from.toFixed(1) + " .. " + vr.to.toFixed(1) : "?") + "   hideAll=" + hideAll + "  lockAll=" + lockAll + "  drawings=" + mine().length);
   mine().forEach((d, i) => {
