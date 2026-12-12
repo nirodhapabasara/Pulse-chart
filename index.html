@@ -737,6 +737,11 @@ async function load() {
     let data = rows.map(toCandle);
     if (AGGN[tf]) { rawM = data; data = aggK(rawM, AGGN[tf]); }
     const _oldAll = all;
+    let _vw = null; /* only the timeframe changed: remember the visible window so it can be kept on the same TIME */
+    try {
+      const _k = loadedKey, _vr = chart.timeScale().getVisibleLogicalRange();
+      if (_vr && _oldAll && _oldAll.length && _k && _k.slice(0, _k.lastIndexOf("|")) === symbol && _k !== symbol + "|" + tf) _vw = [_vr.from, _vr.to];
+    } catch (e) {}
     all = data; exhausted = false; loadingMore = false;
     try { if (drFor === symbol && _oldAll && _oldAll.length) drReproject(_oldAll); } catch (e) {} /* v96 */
     setPrec(data); setS(data);
@@ -745,7 +750,12 @@ async function load() {
       try { lkReset(); } catch (e) {}
       series.priceScale().applyOptions({ autoScale:true });
       Object.keys(IS).forEach(k => IS[k][0].priceScale().applyOptions({ autoScale:true }));
-      const n = data.length; chart.timeScale().setVisibleLogicalRange({ from:n - 120, to:n + 8 });
+      const n = data.length; let _f = n - 120, _t = n + 8;
+      if (_vw) { try { /* keep the same time window, so drawings stay where they were on screen */
+        const _a = drLMap(_oldAll, _vw[0]), _b = drLMap(_oldAll, _vw[1]);
+        if (isFinite(_a) && isFinite(_b) && _b - _a >= 8 && _b - _a <= 1000) { _f = _a; _t = _b; }
+      } catch (e) {} }
+      chart.timeScale().setVisibleLogicalRange({ from:_f, to:_t });
     }
     try { drHydrate(); } catch (e) {} setTimeout(() => drEnsureHistory(15), 400); /* v96 */
     setPrice(data[data.length - 1].close); setPct(); renderAlertLines(symbol); renderAlertList(); updateScaleLines();
@@ -952,15 +962,18 @@ function drTimeIn(arr, l) {
   return arr[i].time + (l - i) * (arr[i + 1].time - arr[i].time);
 }
 /* v96: called synchronously inside load() right after "all" is replaced (timeframe change, reconnect, tab return...), so drawings always stay on the same TIME */
+/* same TIME on the new "all": a candle covers [open, open + step] but index i is drawn at its centre, so compare bar centres */
+function drLMap(oldAll, l) {
+  const n = oldAll.length, half0 = (n > 1 ? oldAll[n - 1].time - oldAll[n - 2].time : 60) / 2;
+  return idxAtTime(drTimeIn(oldAll, l) + half0) - 0.5;
+}
 function drReproject(oldAll) {
   if (!oldAll || !oldAll.length || !all.length) return;
   const seen = new Set(); /* a point object that appears twice must be moved only once */
-  /* a candle covers [open, open + step], but index i is drawn at its centre, so compare bar centres */
-  const half0 = (oldAll.length > 1 ? oldAll[oldAll.length - 1].time - oldAll[oldAll.length - 2].time : 60) / 2;
   const fix = q => {
     if (!q || typeof q.l !== "number" || !isFinite(q.l) || seen.has(q)) return;
     seen.add(q);
-    const nl = idxAtTime(drTimeIn(oldAll, q.l) + half0) - 0.5;
+    const nl = drLMap(oldAll, q.l);
     if (isFinite(nl)) q.l = nl;
   };
   const one = d => { if (!d) return; fix(d.a); fix(d.b); if (Array.isArray(d.pts)) d.pts.forEach(fix); };
