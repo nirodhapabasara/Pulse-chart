@@ -689,6 +689,7 @@ async function loadMore() {
     /* v96: re-place drawings by TIME, not by "+ number of new candles": markets with gaps (gold, stocks, weekends) have no candle for some times, so index maths moved old drawings and then saved the wrong time */
     if (drFor === sym) drReproject(_oldAll);
     else (drawings[sym] || []).forEach(d => { if (d.a) d.a.l += older.length; if (d.b) d.b.l += older.length; if (d.pts) d.pts.forEach(q => q.l += older.length); });
+    try { drLogEv("older-candles"); } catch (e) {}
     dirty = true;
     setS(all);
     if (vr) chart.timeScale().setVisibleLogicalRange({ from:vr.from + older.length, to:vr.to + older.length });
@@ -738,7 +739,7 @@ async function load() {
     if (AGGN[tf]) { rawM = data; data = aggK(rawM, AGGN[tf]); }
     const _oldAll = all;
     all = data; exhausted = false; loadingMore = false;
-    try { if (drFor === symbol && _oldAll && _oldAll.length) drReproject(_oldAll); } catch (e) {} /* v96 */
+    try { if (drFor === symbol && _oldAll && _oldAll.length) drReproject(_oldAll); drLogEv("load"); } catch (e) {} /* v96 */
     setPrec(data); setS(data);
     if (loadedKey !== symbol + "|" + tf) {
       loadedKey = symbol + "|" + tf;
@@ -969,7 +970,7 @@ function drReproject(oldAll) {
 function drRehydrate() {
   if (!drFor || !all.length) return;
   drawings[drFor] = (drStore[drFor] || []).map(d => drMap(d, q => { if (q.t != null) { q.l = idxAtTime(q.t); delete q.t; } }));
-  drLast = ""; dirty = true;
+  drLast = ""; dirty = true; drLogEv("cloud-load");
   try { select(null); } catch (e) {}
   setTimeout(() => drEnsureHistory(15), 400);
 }
@@ -1070,7 +1071,7 @@ function drSave(force) {
     drLast = sig2;
     if (ser.length) drStore[drFor] = ser; else delete drStore[drFor];
     localStorage.setItem(DR_KEY, JSON.stringify(drStore));
-    if (prevSer !== sig2) { drMeta[drFor] = Date.now(); drMetaSave(); drQueue(drFor); try { localStorage.setItem("pcLastView_v1", JSON.stringify({ symbol:drFor, tf:tf, at:Date.now() })); } catch (e) {} } /* v96: real change -> cloud */
+    if (prevSer !== sig2) { drMeta[drFor] = Date.now(); drMetaSave(); drQueue(drFor); drLogEv("saved"); try { localStorage.setItem("pcLastView_v1", JSON.stringify({ symbol:drFor, tf:tf, at:Date.now() })); } catch (e) {} } /* v96: real change -> cloud */
   } catch (e) {}
 }
 function drHydrate() {
@@ -1079,7 +1080,7 @@ function drHydrate() {
     if (drFirst && drPend) { /* a "Open layout" just put drawings in memory: keep them */ }
     else drawings[symbol] = (drStore[symbol] || []).map(d => drMap(d, q => { if (q.t != null) { q.l = idxAtTime(q.t); delete q.t; } }));
     drFor = symbol; drFirst = false; drLast = ""; dirty = true;
-    drSave(true);
+    drSave(true); drLogEv("hydrate");
   }
 }
 setInterval(() => drSave(false), 1000);
@@ -2653,6 +2654,15 @@ function cwDialog() { /* full-screen settings dialog (same layout as the Trading
   const rt = E("div", "display:flex;gap:12px;"); rt.append(cn, ok); ft.append(dots, rt, menu);
   ov.append(hd, tabs, body, ft); document.body.appendChild(ov); draw();
 }
+const DRLOG = [];
+const drIso = t => new Date(t * 1000).toISOString().slice(5, 16).replace("T", " ");
+function drLogEv(ev) { /* v96: short journal of where every drawing sits (in time) after each important event, shown in the Drawings report */
+  try {
+    const parts = (drawings[drFor] || []).map((d, i) => { const pts = [].concat(d.a ? [d.a] : [], d.b ? [d.b] : [], d.pts || []).filter(q => q && typeof q.l === "number" && isFinite(q.l)); if (!pts.length || !all.length) return null; const ls = pts.map(q => q.l); return (d.k || d.t) + i + " " + drIso(drTimeIn(all, Math.min.apply(null, ls))) + ">" + drIso(drTimeIn(all, Math.max.apply(null, ls))); }).filter(Boolean);
+    DRLOG.push(new Date().toISOString().slice(11, 19) + " " + ev + " tf=" + tf + " n=" + all.length + " | " + parts.join(" ; "));
+    if (DRLOG.length > 40) DRLOG.shift();
+  } catch (e) {}
+}
 function drReport() { /* v96: shows, for the CURRENT timeframe, where every drawing really is and why it is (not) drawn: send a screenshot of this */
   const pa = plotArea(), n = all.length, iso = t => new Date(t * 1000).toISOString().slice(5, 16).replace("T", " "), f = v => v == null || !isFinite(v) ? "null" : String(Math.round(v));
   const vr = chart.timeScale().getVisibleLogicalRange(), L = [];
@@ -2668,6 +2678,7 @@ function drReport() { /* v96: shows, for the CURRENT timeframe, where every draw
     L.push("   bars " + Math.min.apply(null, ls).toFixed(1) + " .. " + Math.max.apply(null, ls).toFixed(1) + "   x " + f(Math.min.apply(null, xs)) + " .. " + f(Math.max.apply(null, xs)) + (xs.length && xs.every(x => x < 0 || x > pa.w) ? "   <- OFF SCREEN" : ""));
     L.push("   price " + Math.min.apply(null, ps).toFixed(2) + " .. " + Math.max.apply(null, ps).toFixed(2) + "   y " + f(Math.min.apply(null, ys)) + " .. " + f(Math.max.apply(null, ys)) + "   time " + iso(drTimeIn(all, Math.min.apply(null, ls))) + " .. " + iso(drTimeIn(all, Math.max.apply(null, ls))));
   });
+  L.push(""); L.push("--- journal (newest last) ---"); DRLOG.slice(-18).forEach(x => L.push(x));
   const old = document.getElementById("drRep"); if (old) old.remove();
   const ov = document.createElement("div"); ov.id = "drRep"; ov.style.cssText = "position:fixed;left:0;right:0;top:0;bottom:0;z-index:80;background:#000;color:#d1d4dc;display:flex;flex-direction:column;";
   const pre = document.createElement("pre"); pre.style.cssText = "flex:1;overflow:auto;margin:0;padding:calc(14px + env(safe-area-inset-top,0px)) 12px 12px;font:11px/1.45 monospace;white-space:pre-wrap;word-break:break-all;"; pre.textContent = L.join("\n");
