@@ -738,6 +738,8 @@ async function load() {
     let data = rows.map(toCandle);
     if (AGGN[tf]) { rawM = data; data = aggK(rawM, AGGN[tf]); }
     const _oldAll = all;
+    let _keep = null; /* v97: on a timeframe change remember which TIME window you were looking at */
+    try { if (_oldAll.length && loadedKey.indexOf(symbol + "|") === 0 && loadedKey !== symbol + "|" + tf) { const vr0 = chart.timeScale().getVisibleLogicalRange(); if (vr0) _keep = { t1: drTimeIn(_oldAll, vr0.from), t2: drTimeIn(_oldAll, vr0.to) }; } } catch (e) {}
     all = data; exhausted = false; loadingMore = false;
     try { if (drFor === symbol && _oldAll && _oldAll.length) drReproject(_oldAll); drLogEv("load"); } catch (e) {} /* v96 */
     setPrec(data); setS(data);
@@ -746,9 +748,10 @@ async function load() {
       try { lkReset(); } catch (e) {}
       series.priceScale().applyOptions({ autoScale:true });
       Object.keys(IS).forEach(k => IS[k][0].priceScale().applyOptions({ autoScale:true }));
-      const n = data.length; chart.timeScale().setVisibleLogicalRange({ from:n - 120, to:n + 8 });
+      const n = data.length; let rg = null; try { if (_keep) rg = drFitView(_keep.t1, _keep.t2); } catch (e) {}
+      chart.timeScale().setVisibleLogicalRange(rg || { from:n - 120, to:n + 8 }); /* v97: same time window as before (drawings stay in view) */
     }
-    try { drHydrate(); } catch (e) {} setTimeout(() => drEnsureHistory(15), 400); /* v96 */
+    try { drHydrate(); } catch (e) {} setTimeout(() => { drFillView(10).catch(() => {}).then(() => drEnsureHistory(15)); }, 400); /* v96/v97 */
     setPrice(data[data.length - 1].close); setPct(); renderAlertLines(symbol); renderAlertList(); updateScaleLines();
     klineWs = new WebSocket(`${wsb(symbol)}/ws/${raw(symbol).toLowerCase()}@kline_${apiItv(tf)}`);
     { const ws = klineWs; ws.onopen = () => { wsFail = 0; };
@@ -912,13 +915,7 @@ const DR_KEY = "pcDrawings_v1";
 let drStore = {}, drFor = null, drLast = "", drFirst = true;
 const drPend = Object.keys(drawings).length > 0;
 try { drStore = JSON.parse(localStorage.getItem(DR_KEY)) || {}; } catch (e) { drStore = {}; }
-function lToTime(l) {
-  const n = all.length; if (!n) return null;
-  const st = n > 1 ? all[n - 1].time - all[n - 2].time : 60, i = Math.floor(l);
-  if (i < 0) return all[0].time + l * st;
-  if (i >= n - 1) return all[n - 1].time + (l - (n - 1)) * st;
-  return all[i].time + (l - i) * (all[i + 1].time - all[i].time);
-}
+function lToTime(l) { return all.length ? drTimeIn(all, l) : null; }
 function drMap(d, f) {
   const o = JSON.parse(JSON.stringify(d));
   ["a", "b"].forEach(k => { if (o[k] && typeof o[k] === "object") f(o[k]); });
@@ -946,11 +943,31 @@ async function drFlush() {
     drWarn("Drawings cloud save failed: " + ((e && e.message) || e));
   }
 }
+/* v97: a candle sits at logical index i, but it COVERS the time span [open_i, open_i+1), so it spans logical i-0.5 .. i+0.5.
+   Old maths treated "index i" as the candle's OPEN time, which put every drawing half a candle off when the timeframe changed
+   (1d -> 1h: 12 hours too far left; 1h -> 1d: half a day too far right; 1M: half a month!). These two functions now use the
+   centered convention in both directions, so a point stays over the same moment of time on every timeframe. */
+function drStep(arr, last) {
+  const n = arr.length;
+  if (n < 2) return 60;
+  const d = last ? arr[n - 1].time - arr[n - 2].time : arr[1].time - arr[0].time;
+  return d > 0 ? d : 60;
+}
 function drTimeIn(arr, l) {
-  const n = arr.length, st = n > 1 ? arr[n - 1].time - arr[n - 2].time : 60, i = Math.floor(l);
-  if (i < 0) return arr[0].time + l * st;
-  if (i >= n - 1) return arr[n - 1].time + (l - (n - 1)) * st;
-  return arr[i].time + (l - i) * (arr[i + 1].time - arr[i].time);
+  const n = arr.length; if (!n) return null;
+  const x = l + 0.5, i = Math.floor(x);
+  if (i < 0) return arr[0].time + x * drStep(arr, false);
+  if (i >= n - 1) return arr[n - 1].time + (x - (n - 1)) * drStep(arr, true);
+  return arr[i].time + (x - i) * (arr[i + 1].time - arr[i].time);
+}
+function drIdxIn(arr, t) {
+  const n = arr.length; if (!n) return 0;
+  if (t < arr[0].time) return (t - arr[0].time) / drStep(arr, false) - 0.5;
+  if (t >= arr[n - 1].time) return (n - 1) + (t - arr[n - 1].time) / drStep(arr, true) - 0.5;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (arr[mid].time <= t) lo = mid; else hi = mid; }
+  const t0 = arr[lo].time, t1 = arr[lo + 1].time;
+  return lo + (t1 > t0 ? (t - t0) / (t1 - t0) : 0) - 0.5;
 }
 /* v96: called synchronously inside load() right after "all" is replaced (timeframe change, reconnect, tab return...), so drawings always stay on the same TIME */
 function drReproject(oldAll) {
@@ -967,9 +984,14 @@ function drReproject(oldAll) {
   one(draft); /* a stroke that is still being drawn must move too (old data loads / timeframe changes while the finger is down) */
   dirty = true;
 }
+function drFromStore(d) { /* v97: cv===2 -> centered convention; older saves -> old convention (so nothing already saved jumps on load) */
+  const f = d && d.cv === 2 ? idxAtTime : idxAtTimeOld;
+  const o = drMap(d, q => { if (q.t != null) { q.l = f(q.t); delete q.t; } });
+  delete o.cv; return o;
+}
 function drRehydrate() {
   if (!drFor || !all.length) return;
-  drawings[drFor] = (drStore[drFor] || []).map(d => drMap(d, q => { if (q.t != null) { q.l = idxAtTime(q.t); delete q.t; } }));
+  drawings[drFor] = (drStore[drFor] || []).map(drFromStore);
   drLast = ""; dirty = true; drLogEv("cloud-load");
   try { select(null); } catch (e) {}
   setTimeout(() => drEnsureHistory(15), 400);
@@ -1050,6 +1072,41 @@ async function drEnsureHistory(maxLoops) {
     }
   } catch (e) {} finally { drFetching = false; }
 }
+/* v97: after a timeframe change the window can reach further back than the 1000 loaded candles: fetch older candles until the window is filled */
+async function drFillView(maxLoops) {
+  while (drFetching) await sleepMs(200);
+  drFetching = true;
+  try {
+    for (let k = 0; k < (maxLoops || 10); k++) {
+      if (exhausted || rp || !all.length) break;
+      const vr = chart.timeScale().getVisibleLogicalRange();
+      if (!vr || vr.from >= 30) break;
+      const before = all.length, sym = symbol, itv = tf;
+      await loadMore();
+      if (sym !== symbol || itv !== tf) break;
+      if (all.length === before) { if (loadingMore) { await sleepMs(300); continue; } break; }
+    }
+  } catch (e) {} finally { drFetching = false; }
+}
+/* v97: turn the old visible time window into a logical range for the NEW timeframe, kept readable (60..800 bars) */
+function drFitView(t1, t2) {
+  const n = all.length; if (n < 2 || !(t2 > t1)) return null;
+  let a = idxAtTime(t1), b = idxAtTime(t2);
+  if (!isFinite(a) || !isFinite(b) || b <= a) return null;
+  const MAXB = 800, MINB = 60, REACH = 8000;
+  b = Math.min(b, n - 1 + MAXB * 0.25);
+  if (b < -REACH) return null; /* that moment is too far back to load: use the normal latest-bars view */
+  const w = b - a;
+  if (w < MINB) a = b - MINB;
+  else if (w > MAXB) {
+    const ls = drPts().filter(l => l >= a && l <= b);
+    if (ls.length) {
+      const lo = Math.min.apply(null, ls), hi = Math.max.apply(null, ls);
+      if (hi - lo <= MAXB * 0.9) { const pad = (MAXB - (hi - lo)) / 2; a = lo - pad; b = hi + pad; } else a = b - MAXB;
+    } else a = b - MAXB;
+  }
+  return { from: a, to: b };
+}
 async function drGoto() {
   if (!drPts().length) { flash("No drawings on " + symbol); return; }
   flash("Loading history…");
@@ -1064,7 +1121,7 @@ function drSave(force) {
   try {
     if (!drFor || !all.length || (typeof rp !== "undefined" && rp)) return;
     const arr = drawings[drFor] || [];
-    const ser = arr.map(d => drMap(d, q => { if (q.l != null) { q.t = Math.round(lToTime(q.l)); delete q.l; } }));
+    const ser = arr.map(d => { const o = drMap(d, q => { if (q.l != null) { q.t = Math.round(lToTime(q.l)); delete q.l; } }); o.cv = 2; return o; });
     const sig2 = JSON.stringify(ser);
     if (!force && sig2 === drLast) return;
     const prevSer = JSON.stringify(drStore[drFor] || []);
@@ -1078,7 +1135,7 @@ function drHydrate() {
   /* called after each successful load(): first save the symbol we are leaving, then restore this symbol's drawings */
   if (drFor !== symbol) {
     if (drFirst && drPend) { /* a "Open layout" just put drawings in memory: keep them */ }
-    else drawings[symbol] = (drStore[symbol] || []).map(d => drMap(d, q => { if (q.t != null) { q.l = idxAtTime(q.t); delete q.t; } }));
+    else drawings[symbol] = (drStore[symbol] || []).map(drFromStore);
     drFor = symbol; drFirst = false; drLast = ""; dirty = true;
     drSave(true); drLogEv("hydrate");
   }
@@ -1705,7 +1762,8 @@ function tag(t, x, y, wd, ht, col) {
   ctx.font = "bold 10px system-ui,sans-serif"; ctx.fillStyle = "#fff"; ctx.textAlign = "center";
   ctx.fillText(t, x + wd / 2, y + ht - 6); ctx.textAlign = "start";
 }
-function idxAtTime(t) {
+function idxAtTime(t) { return all.length ? drIdxIn(all, t) : 0; } /* v97: centered convention */
+function idxAtTimeOld(t) { /* drawings saved before v97 (no cv flag) were stored with the old "index = open time" convention */
   if (!all.length) return 0;
   const n = all.length, st = n > 1 ? all[n - 1].time - all[n - 2].time : 60;
   if (t <= all[0].time) return (t - all[0].time) / st;
