@@ -947,23 +947,29 @@ async function drFlush() {
    Old maths treated "index i" as the candle's OPEN time, which put every drawing half a candle off when the timeframe changed
    (1d -> 1h: 12 hours too far left; 1h -> 1d: half a day too far right; 1M: half a month!). These two functions now use the
    centered convention in both directions, so a point stays over the same moment of time on every timeframe. */
-function drStep(arr, last) {
+function drStep(arr) { /* v98: the normal candle length = MEDIAN gap (market gaps, weekends, sparse first candles of a new listing are ignored) */
   const n = arr.length;
   if (n < 2) return 60;
-  const d = last ? arr[n - 1].time - arr[n - 2].time : arr[1].time - arr[0].time;
-  return d > 0 ? d : 60;
+  if (arr.__st && arr.__n === n) return arr.__st;
+  const d = [], k = Math.max(1, Math.floor((n - 1) / 200));
+  for (let i = 1; i < n; i += k) { const v = arr[i].time - arr[i - 1].time; if (v > 0) d.push(v); }
+  if (!d.length) return 60;
+  d.sort((a, b) => a - b);
+  const m = d[d.length >> 1];
+  if (n >= 20) { try { arr.__st = m; arr.__n = n; } catch (e) {} }
+  return m;
 }
 function drTimeIn(arr, l) {
   const n = arr.length; if (!n) return null;
   const x = l + 0.5, i = Math.floor(x);
-  if (i < 0) return arr[0].time + x * drStep(arr, false);
-  if (i >= n - 1) return arr[n - 1].time + (x - (n - 1)) * drStep(arr, true);
+  if (i < 0) return arr[0].time + x * drStep(arr);
+  if (i >= n - 1) return arr[n - 1].time + (x - (n - 1)) * drStep(arr);
   return arr[i].time + (x - i) * (arr[i + 1].time - arr[i].time);
 }
 function drIdxIn(arr, t) {
   const n = arr.length; if (!n) return 0;
-  if (t < arr[0].time) return (t - arr[0].time) / drStep(arr, false) - 0.5;
-  if (t >= arr[n - 1].time) return (n - 1) + (t - arr[n - 1].time) / drStep(arr, true) - 0.5;
+  if (t < arr[0].time) return (t - arr[0].time) / drStep(arr) - 0.5;
+  if (t >= arr[n - 1].time) return (n - 1) + (t - arr[n - 1].time) / drStep(arr) - 0.5;
   let lo = 0, hi = n - 1;
   while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (arr[mid].time <= t) lo = mid; else hi = mid; }
   const t0 = arr[lo].time, t1 = arr[lo + 1].time;
@@ -1093,7 +1099,8 @@ function drFitView(t1, t2) {
   const n = all.length; if (n < 2 || !(t2 > t1)) return null;
   let a = idxAtTime(t1), b = idxAtTime(t2);
   if (!isFinite(a) || !isFinite(b) || b <= a) return null;
-  const MAXB = 800, MINB = 60, REACH = 8000;
+  let pw = 0; try { pw = plotArea().w; } catch (e) {}
+  const MAXB = Math.max(120, Math.min(600, Math.floor((pw || 360) / 3))), MINB = 60, REACH = 8000; /* v98: <= ~1 candle per 3px, so candles stay readable on a phone */
   b = Math.min(b, n - 1 + MAXB * 0.25);
   if (b < -REACH) return null; /* that moment is too far back to load: use the normal latest-bars view */
   const w = b - a;
