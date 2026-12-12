@@ -689,6 +689,7 @@ async function loadMore() {
     /* v96: re-place drawings by TIME, not by "+ number of new candles": markets with gaps (gold, stocks, weekends) have no candle for some times, so index maths moved old drawings and then saved the wrong time */
     if (drFor === sym) drReproject(_oldAll);
     else (drawings[sym] || []).forEach(d => { if (d.a) d.a.l += older.length; if (d.b) d.b.l += older.length; if (d.pts) d.pts.forEach(q => q.l += older.length); });
+    try { drLogEv("older-candles"); } catch (e) {}
     dirty = true;
     setS(all);
     if (vr) chart.timeScale().setVisibleLogicalRange({ from:vr.from + older.length, to:vr.to + older.length });
@@ -737,27 +738,20 @@ async function load() {
     let data = rows.map(toCandle);
     if (AGGN[tf]) { rawM = data; data = aggK(rawM, AGGN[tf]); }
     const _oldAll = all;
-    let _vw = null; /* only the timeframe changed: remember the visible window so it can be kept on the same TIME */
-    try {
-      const _k = loadedKey, _vr = chart.timeScale().getVisibleLogicalRange();
-      if (_vr && _oldAll && _oldAll.length && _k && _k.slice(0, _k.lastIndexOf("|")) === symbol && _k !== symbol + "|" + tf) _vw = [_vr.from, _vr.to];
-    } catch (e) {}
+    let _keep = null; /* v97: on a timeframe change remember which TIME window you were looking at */
+    try { if (_oldAll.length && loadedKey.indexOf(symbol + "|") === 0 && loadedKey !== symbol + "|" + tf) { const vr0 = chart.timeScale().getVisibleLogicalRange(); if (vr0) _keep = { t1: drTimeIn(_oldAll, vr0.from), t2: drTimeIn(_oldAll, vr0.to) }; } } catch (e) {}
     all = data; exhausted = false; loadingMore = false;
-    try { if (drFor === symbol && _oldAll && _oldAll.length) drReproject(_oldAll); } catch (e) {} /* v96 */
+    try { if (drFor === symbol && _oldAll && _oldAll.length) drReproject(_oldAll); drLogEv("load"); } catch (e) {} /* v96 */
     setPrec(data); setS(data);
     if (loadedKey !== symbol + "|" + tf) {
       loadedKey = symbol + "|" + tf;
       try { lkReset(); } catch (e) {}
       series.priceScale().applyOptions({ autoScale:true });
       Object.keys(IS).forEach(k => IS[k][0].priceScale().applyOptions({ autoScale:true }));
-      const n = data.length; let _f = n - 120, _t = n + 8;
-      if (_vw) { try { /* keep the same time window, so drawings stay where they were on screen */
-        const _a = drLMap(_oldAll, _vw[0]), _b = drLMap(_oldAll, _vw[1]);
-        if (isFinite(_a) && isFinite(_b) && _b - _a >= 8 && _b - _a <= 1000) { _f = _a; _t = _b; }
-      } catch (e) {} }
-      chart.timeScale().setVisibleLogicalRange({ from:_f, to:_t });
+      const n = data.length; let rg = null; try { if (_keep) rg = drFitView(_keep.t1, _keep.t2); } catch (e) {}
+      chart.timeScale().setVisibleLogicalRange(rg || { from:n - 120, to:n + 8 }); /* v97: same time window as before (drawings stay in view) */
     }
-    try { drHydrate(); } catch (e) {} setTimeout(() => drEnsureHistory(15), 400); /* v96 */
+    try { drHydrate(); } catch (e) {} setTimeout(() => { drFillView(10).catch(() => {}).then(() => drEnsureHistory(15)); }, 400); /* v96/v97 */
     setPrice(data[data.length - 1].close); setPct(); renderAlertLines(symbol); renderAlertList(); updateScaleLines();
     klineWs = new WebSocket(`${wsb(symbol)}/ws/${raw(symbol).toLowerCase()}@kline_${apiItv(tf)}`);
     { const ws = klineWs; ws.onopen = () => { wsFail = 0; };
@@ -921,13 +915,7 @@ const DR_KEY = "pcDrawings_v1";
 let drStore = {}, drFor = null, drLast = "", drFirst = true;
 const drPend = Object.keys(drawings).length > 0;
 try { drStore = JSON.parse(localStorage.getItem(DR_KEY)) || {}; } catch (e) { drStore = {}; }
-function lToTime(l) {
-  const n = all.length; if (!n) return null;
-  const st = n > 1 ? all[n - 1].time - all[n - 2].time : 60, i = Math.floor(l);
-  if (i < 0) return all[0].time + l * st;
-  if (i >= n - 1) return all[n - 1].time + (l - (n - 1)) * st;
-  return all[i].time + (l - i) * (all[i + 1].time - all[i].time);
-}
+function lToTime(l) { return all.length ? drTimeIn(all, l) : null; }
 function drMap(d, f) {
   const o = JSON.parse(JSON.stringify(d));
   ["a", "b"].forEach(k => { if (o[k] && typeof o[k] === "object") f(o[k]); });
@@ -955,25 +943,52 @@ async function drFlush() {
     drWarn("Drawings cloud save failed: " + ((e && e.message) || e));
   }
 }
+/* v97: a candle sits at logical index i, but it COVERS the time span [open_i, open_i+1), so it spans logical i-0.5 .. i+0.5.
+   Old maths treated "index i" as the candle's OPEN time, which put every drawing half a candle off when the timeframe changed
+   (1d -> 1h: 12 hours too far left; 1h -> 1d: half a day too far right; 1M: half a month!). These two functions now use the
+   centered convention in both directions, so a point stays over the same moment of time on every timeframe. */
+function drStep(arr) { /* v98: the normal candle length = MEDIAN gap (market gaps, weekends, sparse first candles of a new listing are ignored) */
+  const n = arr.length;
+  if (n < 2) return 60;
+  if (arr.__st && arr.__n === n) return arr.__st;
+  const d = [], k = Math.max(1, Math.floor((n - 1) / 200));
+  for (let i = 1; i < n; i += k) { const v = arr[i].time - arr[i - 1].time; if (v > 0) d.push(v); }
+  if (!d.length) return 60;
+  d.sort((a, b) => a - b);
+  const m = d[d.length >> 1];
+  if (n >= 20) { try { arr.__st = m; arr.__n = n; } catch (e) {} }
+  return m;
+}
 function drTimeIn(arr, l) {
-  const n = arr.length, st = n > 1 ? arr[n - 1].time - arr[n - 2].time : 60, i = Math.floor(l);
-  if (i < 0) return arr[0].time + l * st;
-  if (i >= n - 1) return arr[n - 1].time + (l - (n - 1)) * st;
-  return arr[i].time + (l - i) * (arr[i + 1].time - arr[i].time);
+  const n = arr.length; if (!n) return null;
+  const x = l + 0.5, i = Math.floor(x);
+  if (i < 0) return arr[0].time + x * drStep(arr);
+  if (i >= n - 1) return arr[n - 1].time + (x - (n - 1)) * drStep(arr);
+  return arr[i].time + (x - i) * (arr[i + 1].time - arr[i].time);
+}
+function drIdxIn(arr, t) {
+  const n = arr.length; if (!n) return 0;
+  if (t < arr[0].time) return (t - arr[0].time) / drStep(arr) - 0.5;
+  if (t >= arr[n - 1].time) return (n - 1) + (t - arr[n - 1].time) / drStep(arr) - 0.5;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (arr[mid].time <= t) lo = mid; else hi = mid; }
+  const t0 = arr[lo].time, t1 = arr[lo + 1].time;
+  return lo + (t1 > t0 ? (t - t0) / (t1 - t0) : 0) - 0.5;
 }
 /* v96: called synchronously inside load() right after "all" is replaced (timeframe change, reconnect, tab return...), so drawings always stay on the same TIME */
-/* same TIME on the new "all": a candle covers [open, open + step] but index i is drawn at its centre, so compare bar centres */
-function drLMap(oldAll, l) {
-  const n = oldAll.length, half0 = (n > 1 ? oldAll[n - 1].time - oldAll[n - 2].time : 60) / 2;
-  return idxAtTime(drTimeIn(oldAll, l) + half0) - 0.5;
-}
 function drReproject(oldAll) {
   if (!oldAll || !oldAll.length || !all.length) return;
   const seen = new Set(); /* a point object that appears twice must be moved only once */
   const fix = q => {
     if (!q || typeof q.l !== "number" || !isFinite(q.l) || seen.has(q)) return;
     seen.add(q);
-    const nl = drLMap(oldAll, q.l);
+    /* Keep the absolute candle timestamp with each anchor.  If the anchor is
+       outside the currently loaded candle window, never estimate its time
+       from the first/last candle spacing: that estimate changes by timeframe. */
+    const t = Number.isFinite(q.t) ? q.t : drTimeIn(oldAll, q.l);
+    if (!Number.isFinite(t)) return;
+    q.t = t;
+    const nl = idxAtTime(t);
     if (isFinite(nl)) q.l = nl;
   };
   const one = d => { if (!d) return; fix(d.a); fix(d.b); if (Array.isArray(d.pts)) d.pts.forEach(fix); };
@@ -981,10 +996,15 @@ function drReproject(oldAll) {
   one(draft); /* a stroke that is still being drawn must move too (old data loads / timeframe changes while the finger is down) */
   dirty = true;
 }
+function drFromStore(d) { /* v97: cv===2 -> centered convention; older saves -> old convention (so nothing already saved jumps on load) */
+  const f = d && d.cv === 2 ? idxAtTime : idxAtTimeOld;
+  const o = drMap(d, q => { if (q.t != null) q.l = f(q.t); });
+  delete o.cv; return o;
+}
 function drRehydrate() {
   if (!drFor || !all.length) return;
-  drawings[drFor] = (drStore[drFor] || []).map(d => drMap(d, q => { if (q.t != null) { q.l = idxAtTime(q.t); delete q.t; } }));
-  drLast = ""; dirty = true;
+  drawings[drFor] = (drStore[drFor] || []).map(drFromStore);
+  drLast = ""; dirty = true; drLogEv("cloud-load");
   try { select(null); } catch (e) {}
   setTimeout(() => drEnsureHistory(15), 400);
 }
@@ -1064,6 +1084,42 @@ async function drEnsureHistory(maxLoops) {
     }
   } catch (e) {} finally { drFetching = false; }
 }
+/* v97: after a timeframe change the window can reach further back than the 1000 loaded candles: fetch older candles until the window is filled */
+async function drFillView(maxLoops) {
+  while (drFetching) await sleepMs(200);
+  drFetching = true;
+  try {
+    for (let k = 0; k < (maxLoops || 10); k++) {
+      if (exhausted || rp || !all.length) break;
+      const vr = chart.timeScale().getVisibleLogicalRange();
+      if (!vr || vr.from >= 30) break;
+      const before = all.length, sym = symbol, itv = tf;
+      await loadMore();
+      if (sym !== symbol || itv !== tf) break;
+      if (all.length === before) { if (loadingMore) { await sleepMs(300); continue; } break; }
+    }
+  } catch (e) {} finally { drFetching = false; }
+}
+/* v97: turn the old visible time window into a logical range for the NEW timeframe, kept readable (60..800 bars) */
+function drFitView(t1, t2) {
+  const n = all.length; if (n < 2 || !(t2 > t1)) return null;
+  let a = idxAtTime(t1), b = idxAtTime(t2);
+  if (!isFinite(a) || !isFinite(b) || b <= a) return null;
+  let pw = 0; try { pw = plotArea().w; } catch (e) {}
+  const MAXB = Math.max(120, Math.min(600, Math.floor((pw || 360) / 3))), MINB = 60, REACH = 8000; /* v98: <= ~1 candle per 3px, so candles stay readable on a phone */
+  b = Math.min(b, n - 1 + MAXB * 0.25);
+  if (b < -REACH) return null; /* that moment is too far back to load: use the normal latest-bars view */
+  const w = b - a;
+  if (w < MINB) a = b - MINB;
+  else if (w > MAXB) {
+    const ls = drPts().filter(l => l >= a && l <= b);
+    if (ls.length) {
+      const lo = Math.min.apply(null, ls), hi = Math.max.apply(null, ls);
+      if (hi - lo <= MAXB * 0.9) { const pad = (MAXB - (hi - lo)) / 2; a = lo - pad; b = hi + pad; } else a = b - MAXB;
+    } else a = b - MAXB;
+  }
+  return { from: a, to: b };
+}
 async function drGoto() {
   if (!drPts().length) { flash("No drawings on " + symbol); return; }
   flash("Loading history…");
@@ -1078,23 +1134,26 @@ function drSave(force) {
   try {
     if (!drFor || !all.length || (typeof rp !== "undefined" && rp)) return;
     const arr = drawings[drFor] || [];
-    const ser = arr.map(d => drMap(d, q => { if (q.l != null) { q.t = Math.round(lToTime(q.l)); delete q.l; } }));
+    /* Refresh live anchor timestamps before serializing, so a moved drawing never
+     reuses the timestamp from its previous position. */
+    arr.forEach(d => { const stamp = q => { if (q && q.l != null) { const t = lToTime(q.l); if (Number.isFinite(t)) q.t = Math.round(t); } }; stamp(d.a); stamp(d.b); if (Array.isArray(d.pts)) d.pts.forEach(stamp); });
+    const ser = arr.map(d => { const o = drMap(d, q => { if (q.l != null) { q.t = Number.isFinite(q.t) ? q.t : Math.round(lToTime(q.l)); delete q.l; } }); o.cv = 2; return o; });
     const sig2 = JSON.stringify(ser);
     if (!force && sig2 === drLast) return;
     const prevSer = JSON.stringify(drStore[drFor] || []);
     drLast = sig2;
     if (ser.length) drStore[drFor] = ser; else delete drStore[drFor];
     localStorage.setItem(DR_KEY, JSON.stringify(drStore));
-    if (prevSer !== sig2) { drMeta[drFor] = Date.now(); drMetaSave(); drQueue(drFor); try { localStorage.setItem("pcLastView_v1", JSON.stringify({ symbol:drFor, tf:tf, at:Date.now() })); } catch (e) {} } /* v96: real change -> cloud */
+    if (prevSer !== sig2) { drMeta[drFor] = Date.now(); drMetaSave(); drQueue(drFor); drLogEv("saved"); try { localStorage.setItem("pcLastView_v1", JSON.stringify({ symbol:drFor, tf:tf, at:Date.now() })); } catch (e) {} } /* v96: real change -> cloud */
   } catch (e) {}
 }
 function drHydrate() {
   /* called after each successful load(): first save the symbol we are leaving, then restore this symbol's drawings */
   if (drFor !== symbol) {
     if (drFirst && drPend) { /* a "Open layout" just put drawings in memory: keep them */ }
-    else drawings[symbol] = (drStore[symbol] || []).map(d => drMap(d, q => { if (q.t != null) { q.l = idxAtTime(q.t); delete q.t; } }));
+    else drawings[symbol] = (drStore[symbol] || []).map(drFromStore);
     drFor = symbol; drFirst = false; drLast = ""; dirty = true;
-    drSave(true);
+    drSave(true); drLogEv("hydrate");
   }
 }
 setInterval(() => drSave(false), 1000);
@@ -1719,7 +1778,8 @@ function tag(t, x, y, wd, ht, col) {
   ctx.font = "bold 10px system-ui,sans-serif"; ctx.fillStyle = "#fff"; ctx.textAlign = "center";
   ctx.fillText(t, x + wd / 2, y + ht - 6); ctx.textAlign = "start";
 }
-function idxAtTime(t) {
+function idxAtTime(t) { return all.length ? drIdxIn(all, t) : 0; } /* v97: centered convention */
+function idxAtTimeOld(t) { /* drawings saved before v97 (no cv flag) were stored with the old "index = open time" convention */
   if (!all.length) return 0;
   const n = all.length, st = n > 1 ? all[n - 1].time - all[n - 2].time : 60;
   if (t <= all[0].time) return (t - all[0].time) / st;
@@ -2668,6 +2728,41 @@ function cwDialog() { /* full-screen settings dialog (same layout as the Trading
   const rt = E("div", "display:flex;gap:12px;"); rt.append(cn, ok); ft.append(dots, rt, menu);
   ov.append(hd, tabs, body, ft); document.body.appendChild(ov); draw();
 }
+const DRLOG = [];
+const drIso = t => new Date(t * 1000).toISOString().slice(5, 16).replace("T", " ");
+function drLogEv(ev) { /* v96: short journal of where every drawing sits (in time) after each important event, shown in the Drawings report */
+  try {
+    const parts = (drawings[drFor] || []).map((d, i) => { const pts = [].concat(d.a ? [d.a] : [], d.b ? [d.b] : [], d.pts || []).filter(q => q && typeof q.l === "number" && isFinite(q.l)); if (!pts.length || !all.length) return null; const ls = pts.map(q => q.l); return (d.k || d.t) + i + " " + drIso(drTimeIn(all, Math.min.apply(null, ls))) + ">" + drIso(drTimeIn(all, Math.max.apply(null, ls))); }).filter(Boolean);
+    DRLOG.push(new Date().toISOString().slice(11, 19) + " " + ev + " tf=" + tf + " n=" + all.length + " | " + parts.join(" ; "));
+    if (DRLOG.length > 40) DRLOG.shift();
+  } catch (e) {}
+}
+function drReport() { /* v96: shows, for the CURRENT timeframe, where every drawing really is and why it is (not) drawn: send a screenshot of this */
+  const pa = plotArea(), n = all.length, iso = t => new Date(t * 1000).toISOString().slice(5, 16).replace("T", " "), f = v => v == null || !isFinite(v) ? "null" : String(Math.round(v));
+  const vr = chart.timeScale().getVisibleLogicalRange(), L = [];
+  let _off = "n/a"; try { const ts = chart.timeScale(), x1 = ts.timeToCoordinate(all[0].time), x0 = ts.logicalToCoordinate(0), x2 = ts.logicalToCoordinate(1); if (x1 != null && x0 != null && x2 != null && x2 !== x0) _off = ((x1 - x0) / (x2 - x0)).toFixed(2); } catch (e) {}
+  L.push("build v98   index offset " + _off + " (must be 0.00)");
+  L.push("symbol " + symbol + "   tf " + tf + "   candles " + n + (n ? "   first " + iso(all[0].time) + "   last " + iso(all[n - 1].time) : "") + "   (UTC)");
+  L.push("plot " + f(pa.w) + "x" + f(pa.h) + "   visible bars " + (vr ? vr.from.toFixed(1) + " .. " + vr.to.toFixed(1) : "?") + "   hideAll=" + hideAll + "  lockAll=" + lockAll + "  drawings=" + mine().length);
+  mine().forEach((d, i) => {
+    const pts = [].concat(d.a ? [d.a] : [], d.b ? [d.b] : [], d.pts || []).filter(q => q && typeof q.l === "number" && isFinite(q.l));
+    if (!pts.length) { L.push("#" + i + " " + (d.k || d.t) + "  (no points)"); return; }
+    let lay = null, err = ""; try { lay = layout(d, pa.w, pa.h); } catch (e) { err = "  ERROR " + e.message; }
+    const ls = pts.map(q => q.l), ps = pts.map(q => q.p), xs = pts.map(q => X(q.l)).filter(v => v != null && isFinite(v)), ys = pts.map(q => Y(q.p)).filter(v => v != null && isFinite(v));
+    const hid = d.s && d.s.vis ? Object.keys(d.s.vis).filter(k => d.s.vis[k] === false).join(",") : "";
+    L.push("#" + i + " " + (d.k || d.t) + "  " + (lay ? "DRAWN" : "NOT DRAWN") + err + "  points " + pts.length + (hid ? "  hidden-on-TF: " + hid : ""));
+    L.push("   bars " + Math.min.apply(null, ls).toFixed(1) + " .. " + Math.max.apply(null, ls).toFixed(1) + "   x " + f(Math.min.apply(null, xs)) + " .. " + f(Math.max.apply(null, xs)) + (xs.length && xs.every(x => x < 0 || x > pa.w) ? "   <- OFF SCREEN" : ""));
+    L.push("   price " + Math.min.apply(null, ps).toFixed(2) + " .. " + Math.max.apply(null, ps).toFixed(2) + "   y " + f(Math.min.apply(null, ys)) + " .. " + f(Math.max.apply(null, ys)) + "   time " + iso(drTimeIn(all, Math.min.apply(null, ls))) + " .. " + iso(drTimeIn(all, Math.max.apply(null, ls))));
+  });
+  L.push(""); L.push("--- journal (newest last) ---"); DRLOG.slice(-18).forEach(x => L.push(x));
+  const old = document.getElementById("drRep"); if (old) old.remove();
+  const ov = document.createElement("div"); ov.id = "drRep"; ov.style.cssText = "position:fixed;left:0;right:0;top:0;bottom:0;z-index:80;background:#000;color:#d1d4dc;display:flex;flex-direction:column;";
+  const pre = document.createElement("pre"); pre.style.cssText = "flex:1;overflow:auto;margin:0;padding:calc(14px + env(safe-area-inset-top,0px)) 12px 12px;font:11px/1.45 monospace;white-space:pre-wrap;word-break:break-all;"; pre.textContent = L.join("\n");
+  const bar = document.createElement("div"); bar.style.cssText = "display:flex;gap:10px;padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid #333;";
+  const cp = document.createElement("button"); cp.textContent = "Copy"; cp.style.cssText = "flex:1;height:46px;border-radius:10px;font-size:16px;"; cp.onclick = () => { try { navigator.clipboard.writeText(pre.textContent); cp.textContent = "Copied"; } catch (e) {} };
+  const cl = document.createElement("button"); cl.textContent = "Close"; cl.style.cssText = "flex:1;height:46px;border-radius:10px;font-size:16px;"; cl.onclick = () => ov.remove();
+  bar.append(cp, cl); ov.append(pre, bar); document.body.appendChild(ov);
+}
 function cwLabel(i) { cwFix(i); return "NEoWave Chart" + (i.sl === false ? "" : " (" + (CW.R && CW.R.label ? CW.R.label : (i.cb ? i.np + " candles" : "cash data")) + ")"); }
 function cwDraw(w, h) { /* background bands, timeframe dividers, info table */
   const d = cwD(); if (!d || !CW.R || !all.length) return; cwFix(d);
@@ -3334,6 +3429,7 @@ function renderHub() {
     tile("↕", "Lock price scale " + (LK.scale ? "on" : "off"), () => { lkToggle("scale"); renderHub(); }, { on: LK.scale }),
     tile("⚖", "Lock price:bar ratio " + (LK.ratio ? "on" : "off"), () => { lkToggle("ratio"); renderHub(); }, { on: LK.ratio }),
     tile("🎯", "Go to my drawings", hubGo(() => drGoto())),
+    tile("🔍", "Drawings report", hubGo(() => drReport())),
     loggedIn ? tile("🚪", "Log out", hubGo(() => $("logoutBtn").click())) : tile("🔑", "Log in / Sign up", hubGo(() => $("loginBtn").click())));
 }
 
