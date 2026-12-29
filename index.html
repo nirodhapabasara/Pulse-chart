@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PulseChart – Live Crypto Charts &amp; Drawing Tools</title>
+<meta name="description" content="PulseChart is a live crypto charting app with multiple timeframes, watchlists, drawing tools and chart replay. Sign in to sync your settings.">
+<meta name="robots" content="index,follow">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PulseChart">
+<meta property="og:title" content="PulseChart – Live Crypto Charts">
+<meta property="og:description" content="Live crypto charts with watchlists, drawing tools and replay.">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"PulseChart","applicationCategory":"FinanceApplication","operatingSystem":"Web","description":"Live crypto charting app with watchlists, drawing tools and chart replay."}</script>
+<style id="authcss">
+*{box-sizing:border-box;margin:0}
+body{min-height:100vh;display:grid;place-items:center;background:#000;color:#d1d4dc;font:15px system-ui,sans-serif;padding:20px;color-scheme:dark}
+#auth{width:100%;max-width:340px;display:flex;flex-direction:column;gap:10px}
+h1{font-size:24px;text-align:center;margin-bottom:8px}
+input,button{font:inherit;font-size:16px;min-height:46px;border-radius:10px;border:1px solid #2a2e39;padding:0 14px;background:#14171c;color:#d1d4dc}
+button{font-weight:700;cursor:pointer}
+#in{background:#2962ff;border-color:#2962ff;color:#fff}
+button:disabled{opacity:.5}
+#note{font-size:13px;text-align:center;min-height:20px;opacity:.85}
+</style></head>
+<body>
+<form id="auth">
+  <h1>PulseChart</h1>
+  <p style="font-size:14px;text-align:center;opacity:.75;margin-bottom:8px">Live crypto charts with multiple timeframes, watchlists, drawing tools and chart replay.</p>
+  <input id="email" type="email" placeholder="Email" autocomplete="email" required>
+  <input id="pass" type="password" placeholder="Password" autocomplete="current-password" minlength="8" required>
+  <button id="in" type="submit">Sign in</button>
+  <button id="up" type="button">Create account</button>
+  <div id="note" role="status"></div>
+</form>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+(() => {
+  const note = document.getElementById('note');
+  const form = document.getElementById('auth');
+  const say = t => { note.textContent = t; };
+  if (!window.supabase) return say('Could not load. Check your connection and refresh.');
+
+  const sb = window.supabase.createClient(
+    'https://vxjqcqsgwtdwblnavody.supabase.co',
+    'sb_publishable_gCPCxDOnPpVHZ6giruTNhQ_t8vZKJCS'
+  );
+
+  const isKey = k => /^(sym|tf|watch|ftf|ctype|cs|dr_.*)$/.test(k);
+  const keys = () => Object.keys(localStorage).filter(isKey).sort();
+  const snap = () => JSON.stringify(Object.fromEntries(keys().map(k => [k, localStorage.getItem(k)])));
+  const wipe = () => keys().forEach(k => localStorage.removeItem(k));
+  const forget = () => ['_pc_uid', '_pc_last', '_pc_ver'].forEach(k => localStorage.removeItem(k));
+  const mark = (s, v) => { localStorage.setItem('_pc_last', s); localStorage.setItem('_pc_ver', v); };
+
+  let uid, ver, busy = false, started = false;
+
+  async function push() {
+    if (busy) return true;
+    const s = snap();
+    if (s === localStorage.getItem('_pc_last')) return true;
+    busy = true;
+    const { data, error } = await sb.from('user_data')
+      .update({ data: JSON.parse(s), version: ver + 1, updated_at: new Date().toISOString() })
+      .eq('user_id', uid).eq('version', ver).select('version');
+    busy = false;
+    if (error) return false;
+    if (!data.length) { // changed on another device: take the cloud copy
+      localStorage.removeItem('_pc_last'); location.reload(); return false;
+    }
+    mark(s, ++ver);
+    return true;
+  }
+
+  async function sync() {
+    const owner = localStorage.getItem('_pc_uid');
+    if (owner && owner !== uid) { wipe(); forget(); }
+    const { data: row, error } = await sb.from('user_data').select('data,version').eq('user_id', uid).maybeSingle();
+    if (error) throw error;
+    localStorage.setItem('_pc_uid', uid);
+    if (!row) {
+      const s = snap();
+      const res = await sb.from('user_data').insert({ user_id: uid, data: JSON.parse(s) });
+      if (res.error) throw res.error;
+      ver = 1; mark(s, ver);
+      return;
+    }
+    ver = row.version;
+    const last = localStorage.getItem('_pc_last');
+    if (last !== null && +localStorage.getItem('_pc_ver') === ver && snap() !== last) {
+      await push(); // unsaved changes from this device
+    } else {
+      wipe();
+      Object.entries(row.data).forEach(([k, v]) => { if (isKey(k)) localStorage.setItem(k, v); });
+      mark(snap(), ver);
+    }
+  }
+
+  async function signOut() {
+    if (!await push() && !confirm('Latest changes are not saved yet. Sign out anyway?')) return;
+    await sb.auth.signOut({ scope: 'local' });
+    wipe(); forget(); location.reload();
+  }
+
+  async function start(user) {
+    if (started) return;
+    started = true; uid = user.id;
+    say('Loading…');
+    try {
+      await sync();
+      // The app code lives in a private bucket; only signed-in users can download it.
+      const { data: file, error } = await sb.storage.from('app').download('app.html');
+      if (error) throw new Error('App file not found. Upload app.html to the "app" bucket.');
+      mount(await file.text());
+    } catch (e) {
+      started = false;
+      say(e.message || 'Something went wrong. Refresh and try again.');
+    }
+  }
+
+  function mount(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const scripts = [...doc.querySelectorAll('script')];
+    scripts.forEach(s => s.remove());
+    document.getElementById('authcss').remove();
+    doc.querySelectorAll('style').forEach(s => document.head.append(s));
+    document.body.innerHTML = doc.body.innerHTML;
+    scripts.forEach(s => { const el = document.createElement('script'); el.textContent = s.textContent; document.body.append(el); });
+
+    const out = document.createElement('button');
+    out.textContent = '⎋ Sign out';
+    out.onclick = signOut;
+    document.querySelector('.tabs')?.append(out);
+
+    setInterval(push, 5000);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) push(); });
+  }
+
+  function creds() {
+    if (!form.reportValidity()) return null;
+    return { email: document.getElementById('email').value.trim(), password: document.getElementById('pass').value };
+  }
+  const lock = v => form.querySelectorAll('button').forEach(b => { b.disabled = v; });
+
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const c = creds(); if (!c) return;
+    lock(true); say('Signing in…');
+    const { data, error } = await sb.auth.signInWithPassword(c);
+    lock(false);
+    if (error) return say(error.message);
+    start(data.user);
+  };
+
+  document.getElementById('up').onclick = async () => {
+    const c = creds(); if (!c) return;
+    lock(true); say('Creating account…');
+    const { data, error } = await sb.auth.signUp({ ...c, options: { emailRedirectTo: location.origin + location.pathname } });
+    lock(false);
+    if (error) return say(error.message);
+    if (data.session) return start(data.user);
+    say('Check your email to confirm, then sign in.');
+  };
+
+  sb.auth.getSession().then(({ data }) => { if (data.session) start(data.session.user); });
+})();
+</script>
+</body></html>
