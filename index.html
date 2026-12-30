@@ -12,24 +12,47 @@
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"PulseChart","applicationCategory":"FinanceApplication","operatingSystem":"Web","description":"Live crypto charting app with watchlists, drawing tools and chart replay."}</script>
 <style id="authcss">
 *{box-sizing:border-box;margin:0}
-body{min-height:100vh;display:grid;place-items:center;background:#000;color:#d1d4dc;font:15px system-ui,sans-serif;padding:20px;color-scheme:dark}
-#auth{width:100%;max-width:340px;display:flex;flex-direction:column;gap:10px}
-h1{font-size:24px;text-align:center;margin-bottom:8px}
-input,button{font:inherit;font-size:16px;min-height:46px;border-radius:10px;border:1px solid #2a2e39;padding:0 14px;background:#14171c;color:#d1d4dc}
-button{font-weight:700;cursor:pointer}
-#in{background:#2962ff;border-color:#2962ff;color:#fff}
-button:disabled{opacity:.5}
-#note{font-size:13px;text-align:center;min-height:20px;opacity:.85}
-.signed input,.signed button,.signed p{display:none}
+body{min-height:100vh;min-height:100dvh;display:grid;grid-template-rows:auto 1fr;background:#0a0e17;color:#e8ecf4;font:15px/1.5 Inter,system-ui,sans-serif;color-scheme:dark}
+#hero{position:relative;height:180px;overflow:hidden;border-bottom:1px solid #1c2436;background:linear-gradient(#1c243655 1px,transparent 1px) 0 0/100% 36px,linear-gradient(90deg,#1c243655 1px,transparent 1px) 0 0/48px 100%,#0d1220}
+#hero svg{position:absolute;inset:14px 0;width:100%;height:calc(100% - 28px)}
+#hero g{transform-box:fill-box;transform-origin:center;animation:in .5s cubic-bezier(.2,.8,.2,1) backwards}
+@keyframes in{from{opacity:0;transform:scaleY(0)}}
+#auth{width:100%;max-width:360px;margin:auto;padding:28px 24px;display:flex;flex-direction:column;gap:12px}
+h1{display:flex;align-items:center;gap:10px;font-size:26px;letter-spacing:-.02em}
+h1 svg{width:30px;height:30px}
+#auth>p{color:#8b96ad;font-size:14px;margin-bottom:8px}
+input,button{font:inherit;font-size:16px;min-height:48px;border-radius:8px;border:1px solid #263049;padding:0 14px;background:#111727;color:inherit;transition:border-color .15s,background .15s,box-shadow .15s}
+input:hover,button:hover{border-color:#3a4766}
+input:focus{outline:none;border-color:#4c7dff;box-shadow:0 0 0 3px #4c7dff33}
+button{font-weight:600;cursor:pointer}
+button:focus-visible{outline:2px solid #4c7dff;outline-offset:2px}
+#google{background:#fff;border-color:#fff;color:#111827}
+#in{background:#2f62f0;border-color:#2f62f0;color:#fff;margin-top:4px}
+#in:hover{background:#3d70fb}
+.or{display:flex;align-items:center;gap:12px;color:#64708a;font-size:13px}
+.or::before,.or::after{content:"";flex:1;height:1px;background:#1c2436}
+.pw{position:relative;display:grid;grid-template-columns:minmax(0,1fr)}
+.pw input{width:100%;padding-right:70px}
+#eye{position:absolute;right:4px;top:4px;min-height:40px;border:0;background:none;color:#8b96ad;font-size:13px}
+#up{border:0;background:none;color:#7ea1ff;min-height:44px}
+button:disabled{opacity:.55;cursor:wait}
+#note{font-size:13px;text-align:center;min-height:20px;color:#c3cbdd}
+.signed input,.signed button,.signed .or,.signed #auth>p{display:none}
+.signed #auth{align-items:center}
+@media (min-width:860px){body{grid-template:100dvh/1.3fr 1fr}#hero{height:auto;border:0;border-right:1px solid #1c2436}#hero svg{inset:20% 0;height:60%}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 <script>try{if(localStorage.getItem('sb-vxjqcqsgwtdwblnavody-auth-token'))document.documentElement.classList.add('signed')}catch(e){}</script>
 </head>
 <body>
+<div id="hero" aria-hidden="true"><svg viewBox="0 0 405 100" preserveAspectRatio="none"><g fill="#22b89a" style="animation-delay:0ms"><rect x="12" y="60" width="1.5" height="16"/><rect x="8" y="66" width="9.5" height="4" rx="1"/></g><g fill="#22b89a" style="animation-delay:40ms"><rect x="30" y="54" width="1.5" height="18"/><rect x="26" y="60" width="9.5" height="6" rx="1"/></g><g fill="#ef5b63" style="animation-delay:80ms"><rect x="48" y="54" width="1.5" height="15"/><rect x="44" y="60" width="9.5" height="3" rx="1"/></g><g fill="#22b89a" style="animation-delay:120ms"><rect x="66" y="49" width="1.5" height="20"/><rect x="62" y="55" width="9.5" height="8" rx="1"/></g><g fill="#22b89a" style="animation-delay:160ms"><rect x="84" y="43" width="1.5" height="18"/><rect x="80" y="49" width="9.5" height="6" rx="1"/></g><g fill="#ef5b63" style="animation-delay:200ms"><rect x="102" y="43" width="1.5" height="15"/><rect x="98" y="49" width="9.5" height="3" rx="1"/></g><g fill="#ef5b63" style="animation-delay:240ms"><rect x="120" y="46" width="1.5" height="17"/><rect x="116" y="52" width="9.5" height="5" rx="1"/></g><g fill="#22b89a" style="animation-delay:280ms"><rect x="138" y="45" width="1.5" height="18"/><rect x="134" y="51" width="9.5" height="6" rx="1"/></g><g fill="#22b89a" style="animation-delay:320ms"><rect x="156" y="36" width="1.5" height="21"/><rect x="152" y="42" width="9.5" height="9" rx="1"/></g><g fill="#22b89a" style="animation-delay:360ms"><rect x="174" y="31" width="1.5" height="17"/><rect x="170" y="37" width="9.5" height="5" rx="1"/></g><g fill="#ef5b63" style="animation-delay:400ms"><rect x="192" y="31" width="1.5" height="16"/><rect x="188" y="37" width="9.5" height="4" rx="1"/></g><g fill="#22b89a" style="animation-delay:440ms"><rect x="210" y="27" width="1.5" height="20"/><rect x="206" y="33" width="9.5" height="8" rx="1"/></g><g fill="#ef5b63" style="animation-delay:480ms"><rect x="228" y="27" width="1.5" height="15"/><rect x="224" y="33" width="9.5" height="3" rx="1"/></g><g fill="#ef5b63" style="animation-delay:520ms"><rect x="246" y="30" width="1.5" height="20"/><rect x="242" y="36" width="9.5" height="8" rx="1"/></g><g fill="#22b89a" style="animation-delay:560ms"><rect x="264" y="33" width="1.5" height="17"/><rect x="260" y="39" width="9.5" height="5" rx="1"/></g><g fill="#22b89a" style="animation-delay:600ms"><rect x="282" y="24" width="1.5" height="21"/><rect x="278" y="30" width="9.5" height="9" rx="1"/></g><g fill="#22b89a" style="animation-delay:640ms"><rect x="300" y="18" width="1.5" height="18"/><rect x="296" y="24" width="9.5" height="6" rx="1"/></g><g fill="#ef5b63" style="animation-delay:680ms"><rect x="318" y="18" width="1.5" height="15"/><rect x="314" y="24" width="9.5" height="3" rx="1"/></g><g fill="#22b89a" style="animation-delay:720ms"><rect x="336" y="14" width="1.5" height="19"/><rect x="332" y="20" width="9.5" height="7" rx="1"/></g><g fill="#22b89a" style="animation-delay:760ms"><rect x="354" y="7" width="1.5" height="19"/><rect x="350" y="13" width="9.5" height="7" rx="1"/></g><g fill="#ef5b63" style="animation-delay:800ms"><rect x="372" y="7" width="1.5" height="16"/><rect x="368" y="13" width="9.5" height="4" rx="1"/></g><g fill="#22b89a" style="animation-delay:840ms"><rect x="390" y="4" width="1.5" height="19"/><rect x="386" y="10" width="9.5" height="7" rx="1"/></g></svg></div>
 <form id="auth">
-  <h1>PulseChart</h1>
-  <p style="font-size:14px;text-align:center;opacity:.75;margin-bottom:8px">Live crypto charts with multiple timeframes, watchlists, drawing tools and chart replay.</p>
-  <input id="email" type="email" placeholder="Email" autocomplete="email" required>
-  <input id="pass" type="password" placeholder="Password" autocomplete="current-password" minlength="8" required>
+  <h1><svg viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="30" rx="7" fill="#2f62f0"/><path d="M5 17h5l3-8 5 13 3-7h4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></svg>PulseChart</h1>
+  <p>Live crypto charts with multiple timeframes, watchlists, drawing tools and chart replay.</p>
+  <button id="google" type="button">Continue with Google</button>
+  <div class="or">or</div>
+  <input id="email" type="email" placeholder="Email" aria-label="Email" autocomplete="email" required>
+  <div class="pw"><input id="pass" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" minlength="8" required><button id="eye" type="button">Show</button></div>
   <button id="in" type="submit">Sign in</button>
   <button id="up" type="button">Create account</button>
   <div id="note" role="status"></div>
@@ -146,6 +169,11 @@ button:disabled{opacity:.5}
   }
   const lock = v => form.querySelectorAll('button').forEach(b => { b.disabled = v; });
 
+  document.getElementById('eye').onclick = e => {
+    const i = document.getElementById('pass'), hidden = i.type === 'password';
+    i.type = hidden ? 'text' : 'password'; e.target.textContent = hidden ? 'Hide' : 'Show';
+  };
+
   form.onsubmit = async e => {
     e.preventDefault();
     const c = creds(); if (!c) return;
@@ -155,6 +183,15 @@ button:disabled{opacity:.5}
     if (error) return say(error.message);
     start(data.user);
   };
+
+  document.getElementById('google').onclick = async () => {
+    lock(true); say('Opening Google…');
+    const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } });
+    if (error) { lock(false); say(error.message); }
+  };
+  window.addEventListener('pageshow', e => { if (e.persisted) { lock(false); say(''); } });
+  const oauthError = new URLSearchParams(location.hash.slice(1) || location.search).get('error_description');
+  if (oauthError) say(oauthError);
 
   document.getElementById('up').onclick = async () => {
     const c = creds(); if (!c) return;
