@@ -20,7 +20,10 @@ button{font-weight:700;cursor:pointer}
 #in{background:#2962ff;border-color:#2962ff;color:#fff}
 button:disabled{opacity:.5}
 #note{font-size:13px;text-align:center;min-height:20px;opacity:.85}
-</style></head>
+.signed input,.signed button,.signed p{display:none}
+</style>
+<script>try{if(localStorage.getItem('sb-vxjqcqsgwtdwblnavody-auth-token'))document.documentElement.classList.add('signed')}catch(e){}</script>
+</head>
 <body>
 <form id="auth">
   <h1>PulseChart</h1>
@@ -37,14 +40,16 @@ button:disabled{opacity:.5}
   const note = document.getElementById('note');
   const form = document.getElementById('auth');
   const say = t => { note.textContent = t; };
-  if (!window.supabase) return say('Could not load. Check your connection and refresh.');
+  if (!window.supabase) { document.documentElement.classList.remove('signed'); return say('Could not load. Check your connection and refresh.'); }
 
   const sb = window.supabase.createClient(
     'https://vxjqcqsgwtdwblnavody.supabase.co',
-    'sb_publishable_gCPCxDOnPpVHZ6giruTNhQ_t8vZKJCS'
+    'sb_publishable_gCPCxDOnPpVHZ6giruTNhQ_t8vZKJCS',
+    { auth: { persistSession: true, autoRefreshToken: true } }
   );
+  const showForm = () => document.documentElement.classList.remove('signed');
 
-  const isKey = k => /^(sym|tf|watch|ftf|ctype|cs|dr_.*)$/.test(k);
+  const isKey = k => /^(sym|tf|watch|ftf|ctype|cs|mc|dr_.*)$/.test(k);
   const keys = () => Object.keys(localStorage).filter(isKey).sort();
   const snap = () => JSON.stringify(Object.fromEntries(keys().map(k => [k, localStorage.getItem(k)])));
   const wipe = () => keys().forEach(k => localStorage.removeItem(k));
@@ -112,6 +117,7 @@ button:disabled{opacity:.5}
       mount(await file.text());
     } catch (e) {
       started = false;
+      showForm();
       say(e.message || 'Something went wrong. Refresh and try again.');
     }
   }
@@ -160,7 +166,7 @@ button:disabled{opacity:.5}
     say('Check your email to confirm, then sign in.');
   };
 
-  sb.auth.getSession().then(({ data }) => { if (data.session) start(data.session.user); });
+  sb.auth.getSession().then(({ data }) => { if (data.session) start(data.session.user); else showForm(); });
 })();
 </script>
 </body></html>
