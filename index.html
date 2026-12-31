@@ -1,18 +1,25 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://assets.coincap.io; font-src 'self' data:; connect-src 'self' https://vxjqcqsgwtdwblnavody.supabase.co https://data-api.binance.vision https://fapi.binance.com wss://data-stream.binance.vision wss://fstream.binance.com; base-uri 'none'; form-action 'self'; object-src 'none'; upgrade-insecure-requests">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<script>if(top!==self){try{top.location=self.location}catch(e){document.documentElement.remove()}}</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>PulseChart – Live Crypto Charts &amp; Drawing Tools</title>
-<meta name="description" content="PulseChart is a live crypto charting app with multiple timeframes, watchlists, drawing tools and chart replay. Sign in to sync your settings.">
+<title>PulseChart – Live Crypto Charts, Drawing Tools &amp; Chart Replay</title>
+<meta name="description" content="PulseChart is a free live crypto charting app for mobile and desktop: multiple timeframes, Fibonacci and Gann tools, trendlines, pitchforks, chart replay, multi-chart layouts and cloud-synced watchlists.">
 <meta name="robots" content="index,follow">
+<link rel="canonical" href="https://pulsechart.webspot.asia/">
+<meta property="og:url" content="https://pulsechart.webspot.asia/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="PulseChart">
-<meta property="og:title" content="PulseChart – Live Crypto Charts">
+<meta property="og:title" content="PulseChart – Live Crypto Charts, Drawing Tools &amp; Replay">
+<meta name="theme-color" content="#0a0e17">
+<meta name="keywords" content="crypto charts, live crypto chart, drawing tools, fibonacci retracement, chart replay, NEoWave, technical analysis, trading chart app">
 <meta property="og:description" content="Live crypto charts with watchlists, drawing tools and replay.">
 <meta name="twitter:card" content="summary">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"PulseChart","applicationCategory":"FinanceApplication","operatingSystem":"Web","description":"Live crypto charting app with watchlists, drawing tools and chart replay."}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","name":"PulseChart","applicationCategory":"FinanceApplication","operatingSystem":"Web, Android, iOS","description":"Live crypto charting app with drawing tools, chart replay, multi-chart layouts and synced watchlists.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"featureList":["Live crypto charts","Fibonacci and Gann tools","Trendlines, channels and pitchforks","Chart replay","Up to three charts at once","NEoWave cash data chart","Cloud-synced watchlists and drawings"]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is PulseChart?","acceptedAnswer":{"@type":"Answer","text":"PulseChart is a live crypto charting app with drawing tools, chart replay and synced watchlists that works in the mobile and desktop browser."}},{"@type":"Question","name":"Does PulseChart sync my drawings?","acceptedAnswer":{"@type":"Answer","text":"Yes. After you sign in, your watchlist, settings and drawings are saved to your account and load on any device."}},{"@type":"Question","name":"Can I replay past price action?","acceptedAnswer":{"@type":"Answer","text":"Yes. Pick any candle as the start point and play the chart forward candle by candle to practise your strategy."}}]}]}</script>
 <style id="authcss">
 *{box-sizing:border-box;margin:0}
-body{min-height:100vh;min-height:100dvh;display:grid;grid-template-rows:auto 1fr;background:#0a0e17;color:#e8ecf4;font:15px/1.5 Inter,system-ui,sans-serif;color-scheme:dark}
+body{min-height:100vh;min-height:100dvh;display:grid;grid-template-rows:auto auto auto;background:#0a0e17;color:#e8ecf4;font:15px/1.5 Inter,system-ui,sans-serif;color-scheme:dark}
 #hero{position:relative;height:180px;overflow:hidden;border-bottom:1px solid #1c2436;background:linear-gradient(#1c243655 1px,transparent 1px) 0 0/100% 36px,linear-gradient(90deg,#1c243655 1px,transparent 1px) 0 0/48px 100%,#0d1220}
 #hero svg{position:absolute;inset:14px 0;width:100%;height:calc(100% - 28px)}
 #hero g{transform-box:fill-box;transform-origin:center;animation:in .5s cubic-bezier(.2,.8,.2,1) backwards}
@@ -39,7 +46,10 @@ button:disabled{opacity:.55;cursor:wait}
 #note{font-size:13px;text-align:center;min-height:20px;color:#c3cbdd}
 .signed input,.signed button,.signed .or,.signed #auth>p{display:none}
 .signed #auth{align-items:center}
-@media (min-width:860px){body{grid-template:100dvh/1.3fr 1fr}#hero{height:auto;border:0;border-right:1px solid #1c2436}#hero svg{inset:20% 0;height:60%}}
+@media (min-width:860px){body{grid-template:minmax(100dvh,auto) auto/1.3fr 1fr}#hero{height:auto;border:0;border-right:1px solid #1c2436}#hero svg{inset:20% 0;height:60%}}
+footer{grid-column:1/-1;max-width:760px;margin:0 auto;padding:32px 24px 48px;color:#8b96ad;font-size:14px;line-height:1.7;border-top:1px solid #1c2436}
+footer h2{color:#e8ecf4;font-size:18px;margin:22px 0 8px}footer h3{color:#c3cbdd;font-size:15px;margin:14px 0 2px}footer ul{padding-left:20px}footer p{margin:0 0 6px}
+.signed footer{display:none}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 <script>try{if(localStorage.getItem('sb-vxjqcqsgwtdwblnavody-auth-token'))document.documentElement.classList.add('signed')}catch(e){}</script>
@@ -57,6 +67,22 @@ button:disabled{opacity:.55;cursor:wait}
   <button id="up" type="button">Create account</button>
   <div id="note" role="status"></div>
 </form>
+<footer>
+  <h2>Free live crypto charts with professional drawing tools</h2>
+  <p>PulseChart is a fast, mobile-friendly crypto charting app. Follow live prices on multiple timeframes, mark up the chart with the same tools you know from desktop platforms, and pick up on any device with your account.</p>
+  <h2>Features</h2>
+  <ul>
+    <li><strong>Live crypto charts</strong> with candles, bars, Heikin Ashi, line, area and NEoWave cash data views.</li>
+    <li><strong>Drawing tools:</strong> Fibonacci retracement and extension, Gann fan and box, trendlines, parallel channels, regression trend and pitchforks, plus patterns and position tools.</li>
+    <li><strong>Chart replay</strong> to practise on past price action, candle by candle.</li>
+    <li><strong>Multi-chart layout</strong> to watch up to three symbols or timeframes at once.</li>
+    <li><strong>Cloud sync:</strong> watchlists, settings and drawings follow your account.</li>
+  </ul>
+  <h2>Frequently asked questions</h2>
+  <h3>What is PulseChart?</h3><p>A live crypto charting app with drawing tools, chart replay and synced watchlists that runs in your browser.</p>
+  <h3>Does PulseChart sync my drawings?</h3><p>Yes. Sign in with Google or email and your watchlist, settings and drawings load on any device.</p>
+  <h3>Can I replay past price action?</h3><p>Yes. Choose a start candle and play the chart forward to test your ideas.</p>
+</footer>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 (() => {
@@ -72,9 +98,10 @@ button:disabled{opacity:.55;cursor:wait}
   );
   const showForm = () => document.documentElement.classList.remove('signed');
 
+  const clean = v => String(v).replace(/</g, '\u2039'); // markup can never come back out of stored data
   const isKey = k => /^(sym|tf|watch|ftf|ctype|cs|mc|dr_.*)$/.test(k);
   const keys = () => Object.keys(localStorage).filter(isKey).sort();
-  const snap = () => JSON.stringify(Object.fromEntries(keys().map(k => [k, localStorage.getItem(k)])));
+  const snap = () => JSON.stringify(Object.fromEntries(keys().map(k => [k, clean(localStorage.getItem(k))])));
   const wipe = () => keys().forEach(k => localStorage.removeItem(k));
   const forget = () => ['_pc_uid', '_pc_last', '_pc_ver'].forEach(k => localStorage.removeItem(k));
   const mark = (s, v) => { localStorage.setItem('_pc_last', s); localStorage.setItem('_pc_ver', v); };
@@ -117,7 +144,7 @@ button:disabled{opacity:.55;cursor:wait}
       await push(); // unsaved changes from this device
     } else {
       wipe();
-      Object.entries(row.data).forEach(([k, v]) => { if (isKey(k)) localStorage.setItem(k, v); });
+      Object.entries(row.data || {}).forEach(([k, v]) => { if (isKey(k) && typeof v === 'string' && v.length < 400000) localStorage.setItem(k, clean(v)); });
       mark(snap(), ver);
     }
   }
@@ -146,6 +173,17 @@ button:disabled{opacity:.55;cursor:wait}
   }
 
   function mount(html) {
+    window.pcFeedback = {
+      async send(kind, message, context) {
+        const { error } = await sb.from('feedback').insert({ kind, message, context });
+        if (error) throw new Error(/rate_limit/.test(error.message) ? 'Too many messages. Please try again in an hour.' : 'Could not send. Please try again.');
+      },
+      async list() {
+        const { data, error } = await sb.from('feedback').select('id,kind,message,status,admin_reply,created_at').order('created_at', { ascending: false }).limit(30);
+        if (error) throw new Error('Could not load your requests.');
+        return data;
+      }
+    };
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const scripts = [...doc.querySelectorAll('script')];
     scripts.forEach(s => s.remove());
